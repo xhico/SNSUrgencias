@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Secrets
+.env
+stack.env
+
+# Local state and rendered previews (SNS_STATE_DIR=./data)
+data/
+
+# Editors / OS
+.idea/
+.vscode/
+.claude/
+.DS_Store
