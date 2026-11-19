@@ -39,6 +39,8 @@ STATUS_COLOR = {
 }
 
 BRAND = "#1F7A4D"
+BRAND_TINT = "#E8F3EC"  # section heading band
+LINE = "#B8BFCA"  # row dividers and box borders: visible on white, lighter than text
 FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif"
 SNS24 = "808 24 24 24"
 
@@ -109,12 +111,19 @@ def _stat(label: str, value: int, color: str) -> str:
 
 
 def _section(title: str, body: str, hint: str = "") -> str:
-    hint_html = f'<div style="{_f(400, 12, "#667085", "padding-top:2px;")}">{_e(hint)}</div>' if hint else ""
+    """A titled block: tinted heading band with a brand bar, then its rows.
+
+    The band is a table cell with a background and a left border, which every
+    mail client renders; CSS pseudo-elements or flex would not survive Outlook.
+    """
+    hint_html = f'<div style="{_f(400, 12, "#475467", "padding-top:6px;")}">{_e(hint)}</div>' if hint else ""
     return f"""
-    <tr><td style="padding:20px 24px 0;">
-      <div style="font:700 11px/1 {FONT};color:#667085;text-transform:uppercase;letter-spacing:.6px;">{_e(title)}</div>
+    <tr><td style="padding:28px 24px 0;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr><td style="background:{BRAND_TINT};border-left:4px solid {BRAND};border-radius:0 6px 6px 0;padding:9px 12px;font:700 13px/1.2 {FONT};color:#101828;text-transform:uppercase;letter-spacing:.6px;">{_e(title)}</td></tr>
+      </table>
       {hint_html}
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:6px;">{body}</table>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:4px;">{body}</table>
     </td></tr>"""
 
 
@@ -150,7 +159,7 @@ def _service_row(service: ServiceDay, detail: str, color: str, extra: str = "") 
     where = _meta(service.short_kind, service.uls, km=_km_html(service))
     extra_html = f'<div style="{_f(400, 12, "#475467")}">{_e(extra)}</div>' if extra else ""
     return f"""
-        <tr><td style="padding:8px 0;border-bottom:1px solid #F2F4F7;">
+        <tr><td style="padding:8px 0;border-bottom:1px solid {LINE};">
           <div style="{_f(600, 13, "#101828", "line-height:1.4;")}">{_e(service.hospital)}</div>
           <div style="{_f(400, 12, "#667085")}">{where}</div>
           <div style="{_f(600, 12, color)}">{_e(detail)}</div>{extra_html}
@@ -173,7 +182,7 @@ def _hospital_block(services: list[ServiceDay]) -> str:
             </tr>"""
         )
     return f"""
-        <tr><td style="padding:8px 0;border-bottom:1px solid #F2F4F7;">
+        <tr><td style="padding:8px 0;border-bottom:1px solid {LINE};">
           <div style="{_f(600, 13, "#101828", "line-height:1.4;")}">{_e(first.hospital)}</div>
           <div style="{_f(400, 12, "#667085", "padding-bottom:2px;")}">{_meta(first.uls, km=_km_html(first))}</div>
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{"".join(lines)}</table>
@@ -267,7 +276,7 @@ def _shell(title: str, subtitle: str, inner: str, footer: str, accent: str = BRA
     </td></tr>
     {inner}
     <tr><td style="padding:20px 24px 0;"></td></tr>
-    <tr><td style="padding:14px 24px;background:#F9FAFB;border-top:1px solid #EAECF0;font:400 11px/1.6 {FONT};color:#98A2B3;">
+    <tr><td style="padding:14px 24px;background:#F9FAFB;border-top:1px solid {LINE};font:400 11px/1.6 {FONT};color:#98A2B3;">
       {footer}
     </td></tr>
   </table>
@@ -311,7 +320,7 @@ def build_html(b: Briefing, cfg: Config) -> str:
     counts = b.counts
     stats = f"""
     <tr><td style="padding:16px 24px 0;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #EAECF0;border-radius:10px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid {LINE};border-radius:10px;">
         <tr>
           {_stat("Abertas 24h", counts[STATUS_OPEN], STATUS_COLOR[STATUS_OPEN])}
           {_stat("Horário reduzido", counts[STATUS_PARTIAL], STATUS_COLOR[STATUS_PARTIAL])}
@@ -431,7 +440,7 @@ def build_failure_message(cfg: Config, day: date, error: str, since: datetime) -
     inner = f"""
     <tr><td style="padding:20px 24px 0;{_f(400, 14, "#344054")}">{_e(note)}</td></tr>
     <tr><td style="padding:12px 24px 0;">
-      <div style="background:#F9FAFB;border:1px solid #EAECF0;border-radius:10px;padding:12px 14px;font:400 12px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#475467;">{_e(error)}</div>
+      <div style="background:#F9FAFB;border:1px solid {LINE};border-radius:10px;padding:12px 14px;font:400 12px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#475467;">{_e(error)}</div>
     </td></tr>
     <tr><td style="padding:12px 24px 0;{_f(400, 13, "#475467")}">
       Pode consultar a escala diretamente em <a href="{_e(cfg.page_url)}" style="color:#175CD3;">sns.gov.pt</a>.
