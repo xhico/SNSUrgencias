@@ -216,7 +216,7 @@ def _sections(b: Briefing, cfg: Config) -> list[str]:
 
     if b.changes:
         rows = "".join(
-            _service_row(c.service, c.after, STATUS_COLOR[c.service.status], f"Antes: {c.before}") for c in b.changes
+            _service_row(c.service, c.after, STATUS_COLOR[c.service.status]) for c in b.changes
         )
         sections.append(_section("Mudanças desde o último resumo", rows))
 
@@ -397,7 +397,7 @@ def build_text(b: Briefing, cfg: Config) -> str:
     if b.changes:
         lines += ["", "MUDANÇAS DESDE O ÚLTIMO RESUMO"]
         for c in b.changes:
-            lines.append(f"  {_name(c.service)} — {c.service.short_kind}: {c.after} (antes: {c.before})")
+            lines.append(f"  {_name(c.service)} — {c.service.short_kind}: {c.after}")
 
     closed = b.by_status(STATUS_CLOSED, STATUS_PARTIAL)
     lines += ["", "FECHADAS OU COM HORÁRIO REDUZIDO"]
