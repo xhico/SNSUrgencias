@@ -84,14 +84,12 @@ def build_subject(b: Briefing) -> str:
         parts.append(_plural(counts[STATUS_CLOSED], "fechada", "fechadas"))
     if counts[STATUS_PARTIAL]:
         parts.append(f"{counts[STATUS_PARTIAL]} c/ horário reduzido")
-    if counts[STATUS_REFERRED]:
-        parts.append(f"{counts[STATUS_REFERRED]} só via INEM")
     if not parts:
         parts.append("sem restrições")
 
     if counts[STATUS_CLOSED] or any(s.status == STATUS_CLOSED for s in watched_restricted):
         icon = "🔴"
-    elif watched_restricted or counts[STATUS_PARTIAL] or counts[STATUS_REFERRED]:
+    elif watched_restricted or counts[STATUS_PARTIAL]:
         icon = "🟠"
     else:
         icon = "🟢"
@@ -104,7 +102,7 @@ def build_subject(b: Briefing) -> str:
 def _stat(label: str, value: int, color: str) -> str:
     dim = "" if value else "opacity:0.45;"
     return f"""
-      <td width="25%" align="center" style="padding:12px 4px;{dim}">
+      <td width="33%" align="center" style="padding:12px 4px;{dim}">
         <div style="font:700 22px/1.1 {FONT};color:{color};">{value}</div>
         <div style="font:400 10px/1.4 {FONT};color:#667085;text-transform:uppercase;letter-spacing:.4px;padding-top:4px;">{_e(label)}</div>
       </td>"""
@@ -231,16 +229,6 @@ def _sections(b: Briefing, cfg: Config) -> list[str]:
         )
     )
 
-    referred = b.by_status(STATUS_REFERRED)
-    if referred:
-        sections.append(
-            _section(
-                "Só via CODU/INEM",
-                _listing(b, referred, lambda s: _service_row(s, s.describe_restrictions(), STATUS_COLOR[s.status])),
-                "Nestes períodos só recebem doentes encaminhados pelo INEM (112).",
-            )
-        )
-
     notes = b.notes
     if notes:
         rows = "".join(_service_row(s, _notes_text(s), "#B54708") for s in notes)
@@ -327,7 +315,6 @@ def build_html(b: Briefing, cfg: Config) -> str:
         <tr>
           {_stat("Abertas 24h", counts[STATUS_OPEN], STATUS_COLOR[STATUS_OPEN])}
           {_stat("Horário reduzido", counts[STATUS_PARTIAL], STATUS_COLOR[STATUS_PARTIAL])}
-          {_stat("Só via INEM", counts[STATUS_REFERRED], STATUS_COLOR[STATUS_REFERRED])}
           {_stat("Fechadas", counts[STATUS_CLOSED], STATUS_COLOR[STATUS_CLOSED])}
         </tr>
       </table>
@@ -377,7 +364,7 @@ def build_text(b: Briefing, cfg: Config) -> str:
         _subtitle(b),
         "",
         f"Abertas 24h: {counts[STATUS_OPEN]} · Horário reduzido: {counts[STATUS_PARTIAL]} · "
-        f"Só via INEM: {counts[STATUS_REFERRED]} · Fechadas: {counts[STATUS_CLOSED]}",
+        f"Fechadas: {counts[STATUS_CLOSED]}",
     ]
     if _filter_parts(cfg):
         lines.append("Filtro: " + " · ".join(_filter_parts(cfg)))
@@ -402,11 +389,6 @@ def build_text(b: Briefing, cfg: Config) -> str:
     closed = b.by_status(STATUS_CLOSED, STATUS_PARTIAL)
     lines += ["", "FECHADAS OU COM HORÁRIO REDUZIDO"]
     lines += _text_rows(b, closed, lambda s: s.describe_restrictions()) if closed else ["  Nenhuma."]
-
-    referred = b.by_status(STATUS_REFERRED)
-    if referred:
-        lines += ["", "SÓ VIA CODU/INEM (112)"]
-        lines += _text_rows(b, referred, lambda s: s.describe_restrictions())
 
     if b.notes:
         lines += ["", "AVISOS"]

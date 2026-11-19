@@ -12,21 +12,20 @@ One email at each `SNS_BRIEFING_TIMES` (08:00 by default):
 
 | Section | Contents |
 | --- | --- |
-| **Counters** | Services open 24h, on reduced hours, INEM-only, or closed today |
+| **Counters** | Services open 24h, on reduced hours, or closed today |
 | **Os seus hospitais** | Every service at the hospitals in `SNS_WATCH`, with its full day, whether open or not |
 | **Mudanças desde o último resumo** | Services whose restrictions changed since the previous email |
 | **Fechadas ou com horário reduzido** | Closed all day, or open only part of it: *Aberta só 09:00–22:00* |
-| **Só via CODU/INEM** | Periods when a service takes only patients referred by INEM (112) |
 | **Avisos** | Remarks such as *Bloco de partos temporariamente sem vagas*, with their hours |
 | **Próximos dias** | Day-to-day changes over the coming week: closures starting, services returning to normal |
 
 The subject is front-loaded for phone notifications:
 
 ```
-🔴 Urgências SNS 17/11 · 1 fechada · 5 c/ horário reduzido · 8 só via INEM
+🔴 Urgências SNS 17/11 · 1 fechada · 5 c/ horário reduzido
 ```
 
-🔴 means something is closed all day, 🟠 means restrictions only, and 🟢 means none. If any of your watched hospitals is restricted, that comes first.
+🔴 means something is closed all day, 🟠 means reduced hours only, and 🟢 means neither. If any of your watched hospitals is restricted, that comes first.
 
 ### Nearest first
 
@@ -55,7 +54,7 @@ The unit is a **service**, meaning one emergency type at one hospital (for examp
 
 The slots are laid end to end across 00:00–24:00. **Any hour that no slot covers counts as closed.** That is how the rota expresses part-time services: a paediatric ER listed only as `09:00 - 22:00` is closed overnight, even though no slot says *Fechada*. The dashboard leaves those hours out, but the briefing says so.
 
-A service counts once, under its worst status: closed all day, then reduced hours, then INEM-only.
+A service counts once, under its worst status: closed all day, then reduced hours. Services that are only INEM-referral for part of an otherwise open day are not listed or counted on their own. They still appear, with those hours, under your watched hospitals and in **Próximos dias**, and inside the closed list when the same service is also closed for part of the day.
 
 **Próximos dias** compares each day with the day before, not with today, so a closure that runs Wednesday to Friday appears once, on Wednesday, with the reopening on Saturday. Services missing from a day are not reported, because hospitals routinely split a code in two (obstetrics and gynaecology) or merge it back, so a missing code is almost always a relabelling.
 
