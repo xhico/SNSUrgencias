@@ -77,18 +77,40 @@ class Classification(unittest.TestCase):
 
 
 class Upcoming(unittest.TestCase):
-    def test_reports_day_over_day_changes_only(self):
-        tomorrow, after = date(2026, 11, 18), date(2026, 11, 19)
-        slots = [
+    TOMORROW, AFTER = date(2026, 11, 18), date(2026, 11, 19)
+
+    def _build(self, slots, watch=""):
+        saved = os.environ.pop("SNS_WATCH", None)
+        try:
+            if watch:
+                os.environ["SNS_WATCH"] = watch
+            cfg = config.load(require_smtp=False)
+        finally:
+            os.environ.pop("SNS_WATCH", None)
+            if saved is not None:
+                os.environ["SNS_WATCH"] = saved
+        snapshot = sns.Snapshot(slots=slots, fetched_at=None)
+        return briefing.build(cfg, snapshot, DAY, None, {})
+
+    def test_every_day_in_full_not_just_changes(self):
+        b = self._build([
             slot("00:00", "24:00", 2, day=DAY),
-            slot("00:00", "24:00", 2, day=tomorrow),  # unchanged: not reported
-            slot("00:00", "24:00", 1, day=after),  # reopens: reported
-        ]
-        os.environ["SNS_DAYS_AHEAD"] = "6"
-        cfg = config.load(require_smtp=False)
-        days = briefing.build_days(slots)
-        items = briefing._upcoming(cfg, days, DAY, lambda s: True)
-        self.assertEqual([(i.day, i.text) for i in items], [(after, "Sem restrições · Aberta · 24h")])
+            slot("00:00", "24:00", 2, day=self.TOMORROW),  # same as today: still listed
+            slot("00:00", "24:00", 1, day=self.AFTER),  # open: the day is there, empty
+        ])
+        self.assertEqual(
+            [(u.day, [s.code for s in u.services]) for u in b.upcoming],
+            [(self.TOMORROW, ["X"]), (self.AFTER, [])],
+        )
+
+    def test_inem_only_hours_listed_for_watched_hospitals_only(self):
+        watched = sns.Slot(
+            code="W", region="Centro", uls="ULS", hospital="Hospital Vigiado", kind="Urgência Geral",
+            day=self.TOMORROW, start=0, end=1440, state="", state_id=4, note="",
+        )
+        other = slot("00:00", "24:00", 4, day=self.TOMORROW)  # INEM-only, not watched
+        b = self._build([slot("00:00", "24:00", day=DAY), watched, other], watch="Vigiado")
+        self.assertEqual([s.code for s in b.upcoming[0].services], ["W"])
 
 
 class DecodeDsr(unittest.TestCase):

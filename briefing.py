@@ -190,10 +190,6 @@ class ServiceDay:
             return f"{line[0].label} · 24h"
         return " · ".join(f"{s.label} {span(s.start, s.end)}" for s in line)
 
-    def signature(self) -> tuple:
-        """What the day looks like, for spotting changes from one day to the next."""
-        return tuple((s.start, s.end, s.kind) for s in self.restrictions)
-
 
 def _build_segments(slots: list[Slot]) -> list[Segment]:
     """Lay the day's slots across 00:00-24:00, filling uncovered time with gaps."""
@@ -247,10 +243,14 @@ class Change:
 
 
 @dataclass
-class Upcoming:
+class UpcomingDay:
+    """One coming day, and every service on it that is not simply open."""
+
     day: date
-    service: ServiceDay
-    text: str
+    services: list[ServiceDay]
+
+    def count(self, status: str) -> int:
+        return sum(1 for s in self.services if s.status == status)
 
 
 @dataclass
@@ -260,7 +260,7 @@ class Briefing:
     updated_at: datetime | None
     services: list[ServiceDay]  # today, after region/type filters
     watched: list[ServiceDay]  # today, matched by SNS_WATCH (ignores filters)
-    upcoming: list[Upcoming] = field(default_factory=list)
+    upcoming: list[UpcomingDay] = field(default_factory=list)
     changes: list[Change] = field(default_factory=list)
     filtered: bool = False
     missing_today: bool = False
@@ -308,35 +308,21 @@ class Filters:
         return any(term in haystack for term in self.watch)
 
 
-def _upcoming(cfg: Config, days: dict[date, dict[str, ServiceDay]], today: date, keep) -> list[Upcoming]:
-    """Day-over-day changes in the coming days: closures starting, services reopening."""
+def _upcoming(
+    cfg: Config, days: dict[date, dict[str, ServiceDay]], today: date, listed: Callable[[ServiceDay], bool]
+) -> list[UpcomingDay]:
+    """Each coming day in full: every service `listed` picks out, nearest first.
+
+    Every day is included, even one with nothing to list, so a quiet day
+    reads as quiet rather than as missing.
+    """
     if cfg.days_ahead <= 0:
         return []
-
     future = sorted(day for day in days if day > today)[: cfg.days_ahead]
-    out: list[Upcoming] = []
-    previous = days.get(today, {})
-    for day in future:
-        current = days[day]
-        for code, service in current.items():
-            if not keep(service):
-                continue
-            before = previous.get(code)
-            if before is not None and before.signature() == service.signature():
-                continue
-            if service.status == STATUS_OPEN:
-                if before is None or before.status == STATUS_OPEN:
-                    continue  # open and was open (or simply new): nothing to say
-                text = f"Sem restrições · {service.describe_timeline()}"
-            else:
-                text = service.describe_restrictions()
-            out.append(Upcoming(day, service, text))
-        # Services missing from a day are deliberately not reported: hospitals
-        # routinely split one code into two (obstetrics and gynaecology) or
-        # merge them back, so absence is almost always a relabelling.
-        previous = current
-    out.sort(key=lambda item: (item.day, sort_key(item.service)))
-    return out
+    return [
+        UpcomingDay(day, sorted((s for s in days[day].values() if listed(s)), key=sort_key))
+        for day in future
+    ]
 
 
 def _changes(services: list[ServiceDay], previous: dict[str, dict]) -> list[Change]:
@@ -386,8 +372,13 @@ def build(
     services = sorted((s for s in todays.values() if filters.keep(s)), key=sort_key)
     watched = sorted((s for s in todays.values() if filters.watch and filters.watched(s)), key=sort_key)
 
-    def keep_upcoming(service: ServiceDay) -> bool:
-        return filters.keep(service) or (bool(filters.watch) and filters.watched(service))
+    def listed_upcoming(service: ServiceDay) -> bool:
+        # The same rule as today's sections: a watched hospital shows any
+        # restriction, INEM-only hours included; elsewhere, inside the
+        # filters, only closures and reduced hours.
+        if filters.watch and filters.watched(service):
+            return service.status != STATUS_OPEN
+        return filters.keep(service) and service.status in (STATUS_CLOSED, STATUS_PARTIAL)
 
     return Briefing(
         day=today,
@@ -395,7 +386,7 @@ def build(
         updated_at=snapshot.updated_at,
         services=services,
         watched=watched,
-        upcoming=_upcoming(cfg, days, today, keep_upcoming),
+        upcoming=_upcoming(cfg, days, today, listed_upcoming),
         changes=_changes(_union(services, watched), previous),
         filtered=filters.active,
         missing_today=not todays,

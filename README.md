@@ -17,7 +17,7 @@ One email at each `SNS_BRIEFING_TIMES` (08:00 by default):
 | **Mudanças desde o último resumo** | Services whose restrictions changed since the previous email |
 | **Fechadas ou com horário reduzido** | Closed all day, or open only part of it: *Aberta só 09:00–22:00* |
 | **Avisos** | Remarks such as *Bloco de partos temporariamente sem vagas*, with their hours |
-| **Próximos dias** | Day-to-day changes over the coming week: closures starting, services returning to normal |
+| **Próximos dias** | Each of the coming days in full: everything closed or on reduced hours that day, with counts in the day's heading |
 
 The subject is front-loaded for phone notifications:
 
@@ -54,9 +54,9 @@ The unit is a **service**, meaning one emergency type at one hospital (for examp
 
 The slots are laid end to end across 00:00–24:00. **Any hour that no slot covers counts as closed.** That is how the rota expresses part-time services: a paediatric ER listed only as `09:00 - 22:00` is closed overnight, even though no slot says *Fechada*. The dashboard leaves those hours out, but the briefing says so.
 
-A service counts once, under its worst status: closed all day, then reduced hours. Services that are only INEM-referral for part of an otherwise open day are not listed or counted on their own. They still appear, with those hours, under your watched hospitals and in **Próximos dias**, and inside the closed list when the same service is also closed for part of the day.
+A service counts once, under its worst status: closed all day, then reduced hours. Services that are only INEM-referral for part of an otherwise open day are not listed or counted on their own. Their INEM hours still appear in three places: in your watched hospitals' full day, in **Próximos dias** for watched hospitals, and inside a closed-list line when the same service is also closed for part of the day.
 
-**Próximos dias** compares each day with the day before, not with today, so a closure that runs Wednesday to Friday appears once, on Wednesday, with the reopening on Saturday. Services missing from a day are not reported, because hospitals routinely split a code in two (obstetrics and gynaecology) or merge it back, so a missing code is almost always a relabelling.
+**Próximos dias** applies the same rules to each coming day as today's sections do. A closure that runs Wednesday to Friday therefore appears under all three days, and a day with nothing to report says *Sem restrições* instead of being left out. `SNS_DAYS_AHEAD` sets how many days are shown.
 
 ## Where the data comes from
 

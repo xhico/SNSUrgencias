@@ -20,6 +20,7 @@ from briefing import (
     STATUS_REFERRED,
     Briefing,
     ServiceDay,
+    UpcomingDay,
     span,
 )
 from config import VERSION, Config
@@ -200,6 +201,16 @@ def _listing(b: Briefing, services: list[ServiceDay], row) -> str:
     return "".join(out)
 
 
+def _day_heading(upcoming: UpcomingDay, label: str) -> str:
+    """'Sexta-feira, 20 de novembro · 2 fechadas · 1 c/ horário reduzido'."""
+    parts = []
+    if closed := upcoming.count(STATUS_CLOSED):
+        parts.append(_plural(closed, "fechada", "fechadas"))
+    if partial := upcoming.count(STATUS_PARTIAL):
+        parts.append(f"{partial} c/ horário reduzido")
+    return " · ".join([label, *parts])
+
+
 def _empty(text: str) -> str:
     return f'<tr><td style="padding:6px 0;{_f(400, 13, "#475467")}">{_e(text)}</td></tr>'
 
@@ -245,13 +256,14 @@ def _sections(b: Briefing, cfg: Config) -> list[str]:
 
     if b.upcoming:
         rows = []
-        for day, items in groupby(b.upcoming, key=lambda u: u.day):
-            rows.append(_group_header(long_date(day)))
-            for item in items:
-                color = STATUS_COLOR[item.service.status]
-                rows.append(_service_row(item.service, item.text, color))
+        for upcoming in b.upcoming:
+            rows.append(_group_header(_day_heading(upcoming, long_date(upcoming.day))))
+            if not upcoming.services:
+                rows.append(_empty("Sem restrições."))
+            for s in upcoming.services:
+                rows.append(_service_row(s, s.describe_restrictions(), STATUS_COLOR[s.status]))
         sections.append(
-            _section("Próximos dias", "".join(rows), "Só o que muda em relação ao dia anterior.")
+            _section("Próximos dias", "".join(rows), "Fechadas ou com horário reduzido em cada dia.")
         )
 
     if cfg.include_open:
@@ -405,9 +417,11 @@ def build_text(b: Briefing, cfg: Config) -> str:
 
     if b.upcoming:
         lines += ["", "PRÓXIMOS DIAS"]
-        for day, items in groupby(b.upcoming, key=lambda u: u.day):
-            lines.append(f"  {short_date(day)}")
-            lines += [f"    {_name(u.service)} — {u.service.short_kind}: {u.text}" for u in items]
+        for upcoming in b.upcoming:
+            lines.append(f"  {_day_heading(upcoming, short_date(upcoming.day))}")
+            if not upcoming.services:
+                lines.append("    Sem restrições.")
+            lines += [f"    {_name(s)} — {s.short_kind}: {s.describe_restrictions()}" for s in upcoming.services]
 
     if cfg.include_open:
         lines += ["", "ABERTAS SEM RESTRIÇÕES"]
