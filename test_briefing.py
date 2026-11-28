@@ -98,7 +98,7 @@ def svc(code: str, kind: str, day: date, state_id: int = 1, start: int = 0, end:
 
 
 def build(slots: list[sns.Slot], **env: str) -> briefing.Briefing:
-    keys = ("SNS_WATCH", "SNS_INCLUDE_OPEN")
+    keys = ("SNS_WATCH",)
     saved = {k: os.environ.pop(k, None) for k in keys}
     try:
         os.environ.update(env)
@@ -117,33 +117,37 @@ def kinds(hospital: briefing.Hospital) -> list[str]:
 
 class TodayAndTomorrow(unittest.TestCase):
     def test_later_days_are_left_out(self):
-        b = build([svc("P", "Pediátrica", DAY), svc("P", "Pediátrica", AFTER, state_id=2)])
-        self.assertEqual(b.others, [])  # closed only the day after tomorrow
+        b = build([svc("P", "Pediátrica", AFTER, state_id=2)])
+        self.assertEqual(b.others, [])  # only scheduled the day after tomorrow
 
-    def test_others_list_only_restricted_services(self):
+    def test_every_service_listed_open_or_not(self):
         b = build([
             svc("G", "Geral", DAY), svc("G", "Geral", TOMORROW),
             svc("P", "Pediátrica", DAY), svc("P", "Pediátrica", TOMORROW, start=540, end=1260),
         ])
         [hospital] = b.others
-        self.assertEqual(kinds(hospital), ["Pediátrica"])
-        row = hospital.rows[0]
-        self.assertEqual((row.today.describe(), row.tomorrow.describe()), ("Aberta · 24h", "Aberta só 09:00–21:00"))
+        self.assertEqual(kinds(hospital), ["Geral", "Pediátrica"])
+        geral, pediatrica = hospital.rows
+        self.assertEqual((geral.today.describe(), geral.tomorrow.describe()), ("Aberta · 24h", "Aberta · 24h"))
+        self.assertEqual(pediatrica.tomorrow.describe(), "Aberta só 09:00–21:00")
 
-    def test_include_open_lists_every_service(self):
-        b = build([svc("G", "Geral", DAY), svc("P", "Pediátrica", TOMORROW, state_id=2)], SNS_INCLUDE_OPEN="true")
-        self.assertTrue(b.others_complete)
-        self.assertEqual(kinds(b.others[0]), ["Geral", "Pediátrica"])
+    def test_hospital_open_both_days_is_still_listed(self):
+        b = build([
+            svc(code, "Geral", day, hospital=f"Hospital {code}")
+            for code in ("A", "B") for day in (DAY, TOMORROW)
+        ])
+        self.assertEqual([h.name for h in b.others], ["Hospital A", "Hospital B"])
+        self.assertTrue(all(h.rows[0].same for h in b.others))
 
-    def test_watched_hospital_shows_everything_and_leaves_others(self):
+    def test_watched_hospital_kept_apart_from_the_rest(self):
         b = build([
             svc("W1", "Geral", DAY, hospital="Hospital Vigiado"),
-            svc("W2", "Ginecológica", DAY, state_id=4, hospital="Hospital Vigiado"),  # INEM-only
-            svc("O", "Pediátrica", DAY, state_id=4),  # INEM-only elsewhere: not restricted
+            svc("W2", "Ginecológica", DAY, state_id=4, hospital="Hospital Vigiado"),
+            svc("O", "Pediátrica", DAY),
         ], SNS_WATCH="Vigiado")
         self.assertEqual([h.name for h in b.watched], ["Hospital Vigiado"])
         self.assertEqual(kinds(b.watched[0]), ["Geral", "Ginecológica"])
-        self.assertEqual(b.others, [])
+        self.assertEqual([h.name for h in b.others], ["Hospital Teste"])
 
     def test_same_reading_both_days_merges(self):
         b = build([svc("P", "Pediátrica", d, start=540, end=1260) for d in (DAY, TOMORROW)])

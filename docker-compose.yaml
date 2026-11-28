@@ -25,7 +25,8 @@ services:
       # case-insensitively against hospital and ULS names. Each shows every
       # service, today and tomorrow, open or not, in "Os seus hospitais".
       SNS_WATCH: "${SNS_WATCH:-}"
-      # Narrow "Outros com restrições". Empty means everything.
+      # Which other hospitals are listed (every service, today and tomorrow).
+      # Empty means the whole country, about 90 hospitals.
       #   SNS_REGIONS: Norte, Centro, Lisboa, Alentejo, Algarve
       #   SNS_TYPES:   Geral, Pediátrica, Obstétrica, Ginecológica, Básica
       SNS_REGIONS: "${SNS_REGIONS:-}"
@@ -37,13 +38,10 @@ services:
       # Unset, they are ordered by region instead.
       HOME_CENTER_LAT: "${HOME_CENTER_LAT:-}"
       HOME_CENTER_LON: "${HOME_CENTER_LON:-}"
-      # Keep only services within this many km of home in "Outros com
-      # restrições" and the subject's counts. 0 means no limit. Watched
-      # hospitals are always shown.
+      # List only hospitals within this many km of home, and count only their
+      # services in the subject. 0 means no limit. Watched hospitals are
+      # always shown.
       SNS_MAX_DISTANCE_KM: "${SNS_MAX_DISTANCE_KM:-0}"
-      # true lists every service of the other hospitals too, not only the
-      # closed or reduced-hours ones (long without a radius).
-      SNS_INCLUDE_OPEN: "${SNS_INCLUDE_OPEN:-false}"
 
       # ─── Email ──────────────────────────────────────────────────────────────
       # EMAIL_TO and SMTP_HOST are required; startup fails without them.

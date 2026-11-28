@@ -1,8 +1,8 @@
 """Briefing email: subject, plain-text and HTML bodies.
 
-The email covers today and tomorrow only, grouped by hospital: each hospital
-is one block, each of its services one row with a "Hoje" and an "Amanhã"
-column, merged into one cell when both days read the same.
+The email covers today and tomorrow only, grouped by hospital: every hospital
+in scope is one block, every one of its services one row with a "Hoje" and
+an "Amanhã" column, merged into one cell when both days read the same.
 
 The subject carries the counts for both days, so the overview lives in the
 inbox and the notification. Bodies are table-based with inline styles, the
@@ -203,16 +203,14 @@ def _empty(text: str) -> str:
     return f'<tr><td style="padding:6px 0;{_f(400, 13, "#475467")}">{_e(text)}</td></tr>'
 
 
-def _others_title(b: Briefing) -> tuple[str, str, str]:
-    """(title, hint, empty text) for the second section."""
-    if b.others_complete:
-        return "Outros hospitais", "Todos os serviços, hoje e amanhã.", "Nenhum outro hospital."
-    return (
-        "Outros com restrições",
-        "Só os serviços fechados ou com horário reduzido hoje ou amanhã. "
-        "Horas sem serviço escalado contam como fechada.",
-        "Nenhuma outra urgência fechada hoje ou amanhã.",
-    )
+GAP_HINT = "Horas sem serviço escalado contam como fechada."
+
+
+def _others_title(cfg: Config) -> tuple[str, str]:
+    """(title, empty text) for the hospitals section: "Outros" only beside watched ones."""
+    if cfg.watch:
+        return "Outros hospitais", "Nenhum outro hospital dentro dos filtros."
+    return "Hospitais", "Nenhum hospital dentro dos filtros."
 
 
 def _filter_parts(cfg: Config) -> list[str]:
@@ -278,11 +276,12 @@ def build_html(b: Briefing, cfg: Config) -> str:
         )
 
     if b.watched:
-        inner.append(_section("Os seus hospitais", "".join(_hospital_html(b, h) for h in b.watched)))
+        inner.append(_section("Os seus hospitais", "".join(_hospital_html(b, h) for h in b.watched), GAP_HINT))
     elif cfg.watch:
         inner.append(_section("Os seus hospitais", _empty(f"Nenhum serviço corresponde a: {', '.join(cfg.watch)}")))
 
-    title, hint, empty = _others_title(b)
+    title, empty = _others_title(cfg)
+    hint = "" if b.watched else GAP_HINT  # said once, under the first section
     inner.append(_section(title, "".join(_hospital_html(b, h) for h in b.others) or _empty(empty), hint))
 
     return _shell(long_date(b.day), _subtitle(b), "".join(inner), _footer(cfg))
@@ -317,7 +316,7 @@ def build_text(b: Briefing, cfg: Config) -> str:
         if not b.watched:
             lines.append(f"  Nenhum serviço corresponde a: {', '.join(cfg.watch)}")
 
-    title, _, empty = _others_title(b)
+    title, empty = _others_title(cfg)
     lines += ["", title.upper()]
     for hospital in b.others:
         lines += _hospital_text(hospital)

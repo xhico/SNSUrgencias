@@ -272,10 +272,6 @@ class Row:
             and self.today.describe() == self.tomorrow.describe()
         )
 
-    @property
-    def restricted(self) -> bool:
-        return any(s is not None and s.status in RESTRICTED for s in (self.today, self.tomorrow))
-
 
 @dataclass
 class Hospital:
@@ -292,11 +288,10 @@ class Briefing:
     tomorrow: date
     generated_at: datetime
     updated_at: datetime | None
-    watched: list[Hospital]  # every service, open or not, at the SNS_WATCH hospitals
-    others: list[Hospital]  # inside the filters; restricted services only unless SNS_INCLUDE_OPEN
+    watched: list[Hospital]  # the SNS_WATCH hospitals, wherever they are
+    others: list[Hospital]  # every other hospital inside the filters
     services: list[ServiceDay]  # today, inside the filters: what the subject counts
     tomorrow_services: list[ServiceDay]  # the same for tomorrow
-    others_complete: bool = False  # SNS_INCLUDE_OPEN: "others" lists every service
     filtered: bool = False
     missing_today: bool = False
     by_distance: bool = False  # hospitals are nearest-first rather than by region
@@ -384,9 +379,8 @@ def group_hospitals(
     today: dict[str, ServiceDay],
     tomorrow: dict[str, ServiceDay],
     pick_service: Callable[[ServiceDay], bool],
-    pick_row: Callable[[Row], bool],
 ) -> list[Hospital]:
-    """Services on either day, grouped by hospital; hospitals nearest first."""
+    """Every picked service on either day, grouped by hospital; hospitals nearest first."""
     hospitals: dict[str, Hospital] = {}
     for code in set(today) | set(tomorrow):
         t, m = today.get(code), tomorrow.get(code)
@@ -398,13 +392,9 @@ def group_hospitals(
         )
         hospital.rows.append(Row(service.short_kind, t, m))
 
-    out = []
     for hospital in hospitals.values():
-        rows = [r for r in pair_split_services(hospital.rows) if pick_row(r)]
-        if rows:
-            hospital.rows = sorted(rows, key=lambda r: normalize(r.kind))
-            out.append(hospital)
-    return sorted(out, key=lambda h: sort_key(h.sample))
+        hospital.rows = sorted(pair_split_services(hospital.rows), key=lambda r: normalize(r.kind))
+    return sorted(hospitals.values(), key=lambda h: sort_key(h.sample))
 
 
 def _place(days: dict[date, dict[str, ServiceDay]], locate: Locate) -> None:
@@ -436,19 +426,17 @@ def build(
     def others_service(service: ServiceDay) -> bool:
         return not filters.watched(service) and filters.keep(service)
 
-    def others_row(row: Row) -> bool:
-        return cfg.include_open or row.restricted
-
+    # Every email carries the whole of today and tomorrow: every service of
+    # every hospital in scope, open or not, never only what is restricted.
     return Briefing(
         day=today,
         tomorrow=tomorrow,
         generated_at=now,
         updated_at=snapshot.updated_at,
-        watched=group_hospitals(todays, tomorrows, filters.watched, lambda row: True),
-        others=group_hospitals(todays, tomorrows, others_service, others_row),
+        watched=group_hospitals(todays, tomorrows, filters.watched),
+        others=group_hospitals(todays, tomorrows, others_service),
         services=sorted((s for s in todays.values() if filters.keep(s)), key=sort_key),
         tomorrow_services=sorted((s for s in tomorrows.values() if filters.keep(s)), key=sort_key),
-        others_complete=cfg.include_open,
         filtered=filters.active,
         missing_today=not todays,
         by_distance=locate is not None,

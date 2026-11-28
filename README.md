@@ -8,7 +8,7 @@ Runs as a Docker service, published to GitHub Container Registry.
 
 ## What the briefing says
 
-One email at each `SNS_BRIEFING_TIMES` (08:00 by default), covering **today and tomorrow only, grouped by hospital**. Each hospital is one block, and each of its services is one row with a *Hoje* and an *Amanhã* column. When both days read the same, the row says it once, marked *hoje e amanhã*:
+One email at each `SNS_BRIEFING_TIMES` (08:00 by default), covering **today and tomorrow only, grouped by hospital**. Every email lists every hospital inside your filters and every one of its services, open or not. It is a full picture of the two days, not a list of what changed. Each hospital is one block, and each service is one row with a *Hoje* and an *Amanhã* column. When both days read the same, the row says it once, marked *hoje e amanhã*:
 
 ```
 Hospital Distrital das Caldas da Rainha (18 km)
@@ -22,8 +22,8 @@ Hospital Santo André - Leiria (47 km)
 
 | Section | Contents |
 | --- | --- |
-| **Os seus hospitais** | The hospitals in `SNS_WATCH`: every service, open or not |
-| **Outros com restrições** | Other hospitals inside your filters, with only their services that are closed or on reduced hours today or tomorrow |
+| **Os seus hospitais** | The hospitals in `SNS_WATCH`, wherever they are |
+| **Outros hospitais** | Every other hospital inside your filters (titled just *Hospitais* when `SNS_WATCH` is empty) |
 
 Remarks such as *Bloco de partos temporariamente sem vagas* sit under the service they belong to, with their hours.
 
@@ -39,7 +39,7 @@ The overview is in the subject, so it is visible in the inbox and in phone notif
 
 Set `HOME_CENTER_LAT` and `HOME_CENTER_LON` and hospitals are sorted by distance from home instead of by region. Each then shows how far away it is, linked to its pin on Google Maps.
 
-Add `SNS_MAX_DISTANCE_KM` to keep only what is within reach. *Outros com restrições* and the subject's counts then cover only services inside that radius, while the hospitals in `SNS_WATCH` are always shown however far away they are. Distances are straight-line, not by road, and the email says so.
+Add `SNS_MAX_DISTANCE_KM` to keep only what is within reach. The hospital list and the subject's counts then cover only hospitals inside that radius, while the hospitals in `SNS_WATCH` are always shown however far away they are. Distances are straight-line, not by road, and the email says so.
 
 The rota has no coordinates, so they come from the institution list the [SNS waiting-times portal](https://tempos.min-saude.pt) publishes. The two lists spell names differently (*SUB - Hospital de Pombal* vs *Hospital de Pombal*, *SUB de Moura* vs *Serviço de Urgência Básica de Moura*), so names are compared in a canonical form. A few basic urgencies the portal does not list are built into `locations.py`, geocoded once from OpenStreetMap. Every hospital in the rota currently resolves. A hospital that does not is logged, shown without a distance at the end of each list, and left out when a radius is set. The list is fetched with each briefing and cached on the volume, so an outage at the portal changes nothing.
 
@@ -57,7 +57,7 @@ The unit is a **service**, meaning one emergency type at one hospital (for examp
 
 The slots are laid end to end across 00:00–24:00. **Any hour that no slot covers counts as closed.** That is how the rota expresses part-time services: a paediatric ER listed only as `09:00 - 22:00` is closed overnight, even though no slot says *Fechada*. The dashboard leaves those hours out, but the briefing says so.
 
-A service counts once a day, under its worst status: closed all day, then reduced hours. A closed or reduced-hours day reads as what is left (*Aberta só 09:00–24:00*); any other day reads as its timeline (*Contacto prévio (SNS 24) · 24h*). Services that only take INEM referrals are not restricted in this sense. They show, with those hours, at your watched hospitals, and in *Outros com restrições* only when the same service is also closed or on reduced hours on one of the two days.
+A service counts once a day, under its worst status: closed all day, then reduced hours. A closed or reduced-hours day reads as what is left (*Aberta só 09:00–24:00*); any other day reads as its timeline (*Contacto prévio (SNS 24) · 24h*), including INEM-referral hours (*Só via CODU/INEM · 24h*). The subject counts only closures and reduced hours.
 
 Hospitals switch from day to day between one combined *Obstétrica e Ginecológica* urgency and two separate ones, each under its own code. Left alone, that would give half-empty rows. Instead, the combined service is paired with each half on the other day, so each row compares like with like. A service with no schedule on one of the days shows *Sem escala* there.
 
@@ -95,7 +95,6 @@ All configuration is through environment variables. `docker-compose.yaml` declar
 | `SNS_TYPES` | all | `Geral`, `Pediátrica`, `Obstétrica`, `Ginecológica`, `Básica` |
 | `HOME_CENTER_LAT`, `HOME_CENTER_LON` | | Decimal degrees (longitude is negative in Portugal). Sorts hospitals nearest first and shows distances |
 | `SNS_MAX_DISTANCE_KM` | `0` | Keep only services within this radius of home; `0` means no limit |
-| `SNS_INCLUDE_OPEN` | `false` | List every service of the other hospitals, not only the restricted ones; the section becomes *Outros hospitais* |
 | `EMAIL_TO` | | Required. Comma-separated, sent as Bcc |
 | `EMAIL_FROM` | `SMTP_USERNAME` | |
 | `SMTP_HOST` | | Required unless `SNS_DRY_RUN=true` |
@@ -106,7 +105,7 @@ All configuration is through environment variables. `docker-compose.yaml` declar
 | `SNS_DRY_RUN` | `false` | Render and log without sending |
 | `LOG_LEVEL` | `INFO` | |
 
-`SNS_WATCH` matches substrings of both hospital and ULS names, so be specific. `Leiria` brings in the whole of *ULS Região de Leiria*, including Alcobaça and Pombal. `Santa Maria` also matches *Santa Maria Maior* (Barcelos) and *Santa Maria da Feira*, while `Hospital Santa Maria` matches only the Lisbon hospital. `SNS_REGIONS`, `SNS_TYPES` and `SNS_MAX_DISTANCE_KM` narrow *Outros com restrições* and the subject's counts only; watched hospitals are always shown.
+`SNS_WATCH` matches substrings of both hospital and ULS names, so be specific. `Leiria` brings in the whole of *ULS Região de Leiria*, including Alcobaça and Pombal. `Santa Maria` also matches *Santa Maria Maior* (Barcelos) and *Santa Maria da Feira*, while `Hospital Santa Maria` matches only the Lisbon hospital. `SNS_REGIONS`, `SNS_TYPES` and `SNS_MAX_DISTANCE_KM` decide which other hospitals are listed and counted; watched hospitals are always shown. With none of them set, every email lists the whole country, about 90 hospitals.
 
 A typical local setup:
 

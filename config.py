@@ -97,7 +97,6 @@ class Config:
     types: list[str]
     home: tuple[float, float] | None
     max_distance_km: float
-    include_open: bool
     state_dir: str
     page_url: str
     pbi_api: str
@@ -195,7 +194,6 @@ def load(require_smtp: bool = True) -> Config:
         types=_csv("SNS_TYPES"),
         home=home,
         max_distance_km=max_distance,
-        include_open=_bool("SNS_INCLUDE_OPEN", False),
         state_dir=_raw("SNS_STATE_DIR", "/data") or "/data",
         page_url=_raw("SNS_PAGE_URL", DEFAULT_PAGE_URL) or DEFAULT_PAGE_URL,
         pbi_api=(_raw("SNS_PBI_API", DEFAULT_PBI_API) or DEFAULT_PBI_API).rstrip("/"),
@@ -220,7 +218,6 @@ def describe(config: Config) -> list[str]:
         # Whether a home is set, never where it is: logs travel further than mail.
         f"Casa            : {'definida, ordenado por distância' if config.home else 'não definida'}",
         f"Raio            : {f'{config.max_distance_km:g} km' if config.max_distance_km else 'sem limite'}",
-        f"Outros          : {'todos os serviços' if config.include_open else 'só com restrições'}",
         f"Estado          : {config.state_file}",
         f"SMTP            : {config.smtp.host or '—'}:{config.smtp.port} "
         f"({'SSL' if config.smtp.use_ssl else 'STARTTLS' if config.smtp.use_starttls else 'plain'})",
