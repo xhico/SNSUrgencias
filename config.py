@@ -97,7 +97,6 @@ class Config:
     types: list[str]
     home: tuple[float, float] | None
     max_distance_km: float
-    days_ahead: int
     include_open: bool
     state_dir: str
     page_url: str
@@ -163,10 +162,6 @@ def load(require_smtp: bool = True) -> Config:
     if max_distance and not home:
         raise ConfigError("SNS_MAX_DISTANCE_KM needs HOME_CENTER_LAT and HOME_CENTER_LON")
 
-    days_ahead = _int("SNS_DAYS_AHEAD", 6)
-    if not 0 <= days_ahead <= 6:
-        raise ConfigError("SNS_DAYS_AHEAD must be between 0 and 6 (the SNS publishes a week)")
-
     dry_run = _bool("SNS_DRY_RUN", False)
     recipients = _csv("EMAIL_TO")
     smtp_host = _raw("SMTP_HOST", "") or ""
@@ -200,7 +195,6 @@ def load(require_smtp: bool = True) -> Config:
         types=_csv("SNS_TYPES"),
         home=home,
         max_distance_km=max_distance,
-        days_ahead=days_ahead,
         include_open=_bool("SNS_INCLUDE_OPEN", False),
         state_dir=_raw("SNS_STATE_DIR", "/data") or "/data",
         page_url=_raw("SNS_PAGE_URL", DEFAULT_PAGE_URL) or DEFAULT_PAGE_URL,
@@ -226,8 +220,7 @@ def describe(config: Config) -> list[str]:
         # Whether a home is set, never where it is: logs travel further than mail.
         f"Casa            : {'definida, ordenado por distância' if config.home else 'não definida'}",
         f"Raio            : {f'{config.max_distance_km:g} km' if config.max_distance_km else 'sem limite'}",
-        f"Próximos dias   : {config.days_ahead or 'desativado'}",
-        f"Lista completa  : {config.include_open}",
+        f"Outros          : {'todos os serviços' if config.include_open else 'só com restrições'}",
         f"Estado          : {config.state_file}",
         f"SMTP            : {config.smtp.host or '—'}:{config.smtp.port} "
         f"({'SSL' if config.smtp.use_ssl else 'STARTTLS' if config.smtp.use_starttls else 'plain'})",

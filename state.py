@@ -1,8 +1,11 @@
-"""What the last briefing said, persisted on the mounted volume.
+"""Which briefing was last sent, persisted on the mounted volume.
 
-Two things depend on it: not resending a briefing after a restart, and the
-"Mudanças desde o último resumo" section. Losing it costs one possibly
-duplicated briefing and one briefing without that section, nothing worse.
+It keeps a restart from resending a briefing, or from missing one. Losing
+it costs at most one duplicated briefing.
+
+Files from earlier versions also carry a "services" key, used by a since
+removed "changes since last briefing" section. It is ignored on load and
+dropped on the next save, so the schema version stays the same.
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ import logging
 import os
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 
 logger = logging.getLogger(f"snsurgencias.{__name__}")
@@ -25,7 +28,6 @@ class State:
     # The scheduled slot (aware ISO datetime) the last briefing answered for.
     last_slot: str = ""
     last_sent_at: int = 0
-    services: dict[str, dict] = field(default_factory=dict)
 
     def slot_done(self, slot: datetime) -> bool:
         if not self.last_slot:
@@ -52,7 +54,6 @@ def load(path: str) -> State:
     return State(
         last_slot=str(raw.get("last_slot") or ""),
         last_sent_at=int(raw.get("last_sent_at") or 0),
-        services=dict(raw.get("services") or {}),
     )
 
 
@@ -63,7 +64,6 @@ def save(path: str, state: State) -> None:
         "updated_at": int(time.time()),
         "last_slot": state.last_slot,
         "last_sent_at": state.last_sent_at,
-        "services": state.services,
     }
     _atomic_write(path, json.dumps(payload, ensure_ascii=False, indent=2))
 

@@ -75,42 +75,146 @@ class Classification(unittest.TestCase):
                     slot("09:45", "24:00", 4))
         self.assertEqual([(n.start, n.end) for n in s.notes], [(105, 585)])
 
+    def test_repeated_note_named_once(self):
+        note = "Bloco de partos temporariamente sem vagas"
+        s = service(slot("00:00", "03:00", 3, note), slot("03:00", "03:15", 3), slot("03:15", "11:15", 3, note),
+                    slot("11:15", "24:00", 3))
+        self.assertEqual(s.describe_notes(), f"{note} 00:00–03:00, 03:15–11:15")
 
-class Upcoming(unittest.TestCase):
-    TOMORROW, AFTER = date(2026, 11, 18), date(2026, 11, 19)
+    def test_describe_reads_closures_as_what_is_left(self):
+        self.assertEqual(service(slot("09:00", "24:00", 3)).describe(), "Aberta só 09:00–24:00")
+        self.assertEqual(service(slot("00:00", "24:00", 3)).describe(), "Contacto prévio (SNS 24) · 24h")
 
-    def _build(self, slots, watch=""):
-        saved = os.environ.pop("SNS_WATCH", None)
-        try:
-            if watch:
-                os.environ["SNS_WATCH"] = watch
-            cfg = config.load(require_smtp=False)
-        finally:
-            os.environ.pop("SNS_WATCH", None)
-            if saved is not None:
-                os.environ["SNS_WATCH"] = saved
-        snapshot = sns.Snapshot(slots=slots, fetched_at=None)
-        return briefing.build(cfg, snapshot, DAY, None, {})
 
-    def test_every_day_in_full_not_just_changes(self):
-        b = self._build([
-            slot("00:00", "24:00", 2, day=DAY),
-            slot("00:00", "24:00", 2, day=self.TOMORROW),  # same as today: still listed
-            slot("00:00", "24:00", 1, day=self.AFTER),  # open: the day is there, empty
+TOMORROW, AFTER = date(2026, 11, 18), date(2026, 11, 19)
+
+
+def svc(code: str, kind: str, day: date, state_id: int = 1, start: int = 0, end: int = 1440,
+        hospital: str = "Hospital Teste") -> sns.Slot:
+    return sns.Slot(
+        code=code, region="Centro", uls="ULS Teste", hospital=hospital, kind=f"Urgência {kind}",
+        day=day, start=start, end=end, state="", state_id=state_id, note="",
+    )
+
+
+def build(slots: list[sns.Slot], **env: str) -> briefing.Briefing:
+    keys = ("SNS_WATCH", "SNS_INCLUDE_OPEN")
+    saved = {k: os.environ.pop(k, None) for k in keys}
+    try:
+        os.environ.update(env)
+        cfg = config.load(require_smtp=False)
+    finally:
+        for k in keys:
+            os.environ.pop(k, None)
+            if saved[k] is not None:
+                os.environ[k] = saved[k]
+    return briefing.build(cfg, sns.Snapshot(slots=slots, fetched_at=None), DAY, None)
+
+
+def kinds(hospital: briefing.Hospital) -> list[str]:
+    return [row.kind for row in hospital.rows]
+
+
+class TodayAndTomorrow(unittest.TestCase):
+    def test_later_days_are_left_out(self):
+        b = build([svc("P", "Pediátrica", DAY), svc("P", "Pediátrica", AFTER, state_id=2)])
+        self.assertEqual(b.others, [])  # closed only the day after tomorrow
+
+    def test_others_list_only_restricted_services(self):
+        b = build([
+            svc("G", "Geral", DAY), svc("G", "Geral", TOMORROW),
+            svc("P", "Pediátrica", DAY), svc("P", "Pediátrica", TOMORROW, start=540, end=1260),
+        ])
+        [hospital] = b.others
+        self.assertEqual(kinds(hospital), ["Pediátrica"])
+        row = hospital.rows[0]
+        self.assertEqual((row.today.describe(), row.tomorrow.describe()), ("Aberta · 24h", "Aberta só 09:00–21:00"))
+
+    def test_include_open_lists_every_service(self):
+        b = build([svc("G", "Geral", DAY), svc("P", "Pediátrica", TOMORROW, state_id=2)], SNS_INCLUDE_OPEN="true")
+        self.assertTrue(b.others_complete)
+        self.assertEqual(kinds(b.others[0]), ["Geral", "Pediátrica"])
+
+    def test_watched_hospital_shows_everything_and_leaves_others(self):
+        b = build([
+            svc("W1", "Geral", DAY, hospital="Hospital Vigiado"),
+            svc("W2", "Ginecológica", DAY, state_id=4, hospital="Hospital Vigiado"),  # INEM-only
+            svc("O", "Pediátrica", DAY, state_id=4),  # INEM-only elsewhere: not restricted
+        ], SNS_WATCH="Vigiado")
+        self.assertEqual([h.name for h in b.watched], ["Hospital Vigiado"])
+        self.assertEqual(kinds(b.watched[0]), ["Geral", "Ginecológica"])
+        self.assertEqual(b.others, [])
+
+    def test_same_reading_both_days_merges(self):
+        b = build([svc("P", "Pediátrica", d, start=540, end=1260) for d in (DAY, TOMORROW)])
+        self.assertTrue(b.others[0].rows[0].same)
+
+    def test_missing_day_is_none(self):
+        b = build([svc("P", "Pediátrica", DAY, state_id=2)])
+        row = b.others[0].rows[0]
+        self.assertIsNotNone(row.today)
+        self.assertIsNone(row.tomorrow)
+
+
+class SplitServices(unittest.TestCase):
+    def test_combined_today_pairs_with_halves_tomorrow(self):
+        b = build([
+            svc("C", "Obstétrica e Ginecológica", DAY, start=540),
+            svc("O", "Obstétrica", TOMORROW, end=480),
+            svc("G", "Ginecológica", TOMORROW, end=420),
+        ])
+        [hospital] = b.others
+        self.assertEqual(kinds(hospital), ["Ginecológica", "Obstétrica"])
+        for row in hospital.rows:
+            self.assertEqual(row.today.code, "C")
+        self.assertEqual([r.tomorrow.code for r in hospital.rows], ["G", "O"])
+
+    def test_halves_today_pair_with_combined_tomorrow(self):
+        b = build([
+            svc("O", "Obstétrica", DAY, state_id=4), svc("G", "Ginecológica", DAY, state_id=4),
+            svc("C", "Obstétrica e Ginecológica", TOMORROW, state_id=4),
+        ], SNS_WATCH="Teste")
+        rows = b.watched[0].rows
+        self.assertEqual([r.kind for r in rows], ["Ginecológica", "Obstétrica"])
+        self.assertTrue(all(r.same for r in rows))
+
+    def test_mid_day_handover_fills_halves_and_keeps_combined(self):
+        # Braga: halves until 20:00 and the combined service after, today;
+        # only the combined one tomorrow.
+        b = build([
+            svc("O", "Obstétrica", DAY, end=1200), svc("G", "Ginecológica", DAY, end=1200),
+            svc("C", "Obstétrica e Ginecológica", DAY, start=1200),
+            svc("C", "Obstétrica e Ginecológica", TOMORROW),
+        ], SNS_WATCH="Teste")
+        rows = {r.kind: r for r in b.watched[0].rows}
+        self.assertEqual(set(rows), {"Ginecológica", "Obstétrica", "Obstétrica e Ginecológica"})
+        self.assertEqual(rows["Obstétrica"].tomorrow.code, "C")  # not "Sem escala"
+        self.assertEqual(rows["Ginecológica"].tomorrow.code, "C")
+        self.assertEqual(rows["Obstétrica e Ginecológica"].today.describe(), "Aberta só 20:00–24:00")
+
+    def test_combined_kept_when_only_one_half_matches(self):
+        b = build([
+            svc("C", "Obstétrica e Ginecológica", DAY, state_id=2),
+            svc("O", "Obstétrica", TOMORROW),
+        ], SNS_WATCH="Teste")
+        rows = {r.kind: r for r in b.watched[0].rows}
+        self.assertEqual(set(rows), {"Obstétrica", "Obstétrica e Ginecológica"})
+        self.assertEqual(rows["Obstétrica"].today.code, "C")
+        self.assertIsNone(rows["Obstétrica e Ginecológica"].tomorrow)
+
+
+class Subject(unittest.TestCase):
+    def test_counts_for_both_days(self):
+        import render
+
+        b = build([
+            svc("A", "Geral", DAY, state_id=2), svc("A", "Geral", TOMORROW),
+            svc("B", "Pediátrica", DAY), svc("B", "Pediátrica", TOMORROW, end=1260),
         ])
         self.assertEqual(
-            [(u.day, [s.code for s in u.services]) for u in b.upcoming],
-            [(self.TOMORROW, ["X"]), (self.AFTER, [])],
+            render.build_subject(b),
+            "🔴 Urgências SNS 17/11 · hoje: 1 fechada · amanhã: 1 c/ horário reduzido",
         )
-
-    def test_inem_only_hours_listed_for_watched_hospitals_only(self):
-        watched = sns.Slot(
-            code="W", region="Centro", uls="ULS", hospital="Hospital Vigiado", kind="Urgência Geral",
-            day=self.TOMORROW, start=0, end=1440, state="", state_id=4, note="",
-        )
-        other = slot("00:00", "24:00", 4, day=self.TOMORROW)  # INEM-only, not watched
-        b = self._build([slot("00:00", "24:00", day=DAY), watched, other], watch="Vigiado")
-        self.assertEqual([s.code for s in b.upcoming[0].services], ["W"])
 
 
 class DecodeDsr(unittest.TestCase):

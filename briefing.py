@@ -1,19 +1,23 @@
-"""Turn raw rota slots into a briefing: what is closed, restricted or changing.
+"""Turn raw rota slots into a briefing: today and tomorrow, hospital by hospital.
 
-The unit throughout is a *service*: one emergency type at one hospital (the
+The unit underneath is a *service*: one emergency type at one hospital (the
 paediatric ER at Hospital Santa Maria, say). For each service and day the
 slots are laid end to end across 00:00-24:00, and any hour no slot covers is
 a gap — the service is not running then. That is how the report expresses
 part-time services: Caldas da Rainha listed only "09:00 - 24:00" is closed
 overnight, even though no slot says "Fechada".
+
+The briefing then groups services by hospital, one row per service with
+today and tomorrow side by side.
 """
 
 from __future__ import annotations
 
 import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from config import Config
 from sns import Slot, Snapshot
@@ -26,6 +30,7 @@ OPEN, REFERRED, CLOSED = "open", "referred", "closed"
 # Day status, by severity. A service counts once, under its worst status.
 STATUS_OPEN, STATUS_REFERRED, STATUS_PARTIAL, STATUS_CLOSED = "open", "referred", "partial", "closed"
 STATUS_ORDER = [STATUS_OPEN, STATUS_REFERRED, STATUS_PARTIAL, STATUS_CLOSED]
+RESTRICTED = (STATUS_CLOSED, STATUS_PARTIAL)
 
 # Id Estado in the dataset. Labels are the dashboard's own wording.
 STATE_KIND = {1: OPEN, 2: CLOSED, 3: OPEN, 4: REFERRED, 5: OPEN}
@@ -158,6 +163,13 @@ class ServiceDay:
                 merged.append(segment)
         return merged
 
+    def describe_notes(self) -> str:
+        """Each remark once, with all its hours: '… sem vagas 00:00–03:00, 03:15–11:15'."""
+        by_note: dict[str, list[str]] = {}
+        for segment in self.notes:
+            by_note.setdefault(segment.note, []).append(span(segment.start, segment.end))
+        return " · ".join(f"{note} {', '.join(spans)}" for note, spans in by_note.items())
+
     def open_window(self) -> tuple[int, int] | None:
         """The single stretch the service is reachable, when there is exactly one."""
         reachable = [s for s in self.segments if s.kind != CLOSED]
@@ -182,13 +194,21 @@ class ServiceDay:
         return " · ".join(f"{label} {', '.join(spans)}" for label, spans in by_label.items())
 
     def describe_timeline(self) -> str:
-        """Whole day: 'Aberta 24h', or each stretch with its hours."""
+        """Whole day: 'Aberta · 24h', or each stretch with its hours."""
         line = self.timeline
         if self.status == STATUS_CLOSED:
             return "Fechada todo o dia"
         if len(line) == 1 and line[0].start == 0 and line[0].end == DAY_MINUTES:
             return f"{line[0].label} · 24h"
         return " · ".join(f"{s.label} {span(s.start, s.end)}" for s in line)
+
+    def describe(self) -> str:
+        """What one cell of the email says about this service on this day.
+
+        Closures read best as what is left ('Aberta só 09:00–24:00'); anything
+        else as its day ('Contacto prévio (SNS 24) · 24h').
+        """
+        return self.describe_restrictions() if self.status in RESTRICTED else self.describe_timeline()
 
 
 def _build_segments(slots: list[Slot]) -> list[Segment]:
@@ -236,49 +256,63 @@ def sort_key(service: ServiceDay) -> tuple:
 
 
 @dataclass
-class Change:
-    service: ServiceDay
-    before: str
-    after: str
+class Row:
+    """One service at one hospital, today and tomorrow side by side."""
+
+    kind: str
+    today: ServiceDay | None
+    tomorrow: ServiceDay | None
+
+    @property
+    def same(self) -> bool:
+        """Both days read identically, so the email can say it once."""
+        return (
+            self.today is not None
+            and self.tomorrow is not None
+            and self.today.describe() == self.tomorrow.describe()
+        )
+
+    @property
+    def restricted(self) -> bool:
+        return any(s is not None and s.status in RESTRICTED for s in (self.today, self.tomorrow))
 
 
 @dataclass
-class UpcomingDay:
-    """One coming day, and every service on it that is not simply open."""
-
-    day: date
-    services: list[ServiceDay]
-
-    def count(self, status: str) -> int:
-        return sum(1 for s in self.services if s.status == status)
+class Hospital:
+    name: str
+    uls: str
+    region: str
+    sample: ServiceDay  # any of its services: carries location, distance and sort order
+    rows: list[Row] = field(default_factory=list)
 
 
 @dataclass
 class Briefing:
     day: date
+    tomorrow: date
     generated_at: datetime
     updated_at: datetime | None
-    services: list[ServiceDay]  # today, after region/type filters
-    watched: list[ServiceDay]  # today, matched by SNS_WATCH (ignores filters)
-    upcoming: list[UpcomingDay] = field(default_factory=list)
-    changes: list[Change] = field(default_factory=list)
+    watched: list[Hospital]  # every service, open or not, at the SNS_WATCH hospitals
+    others: list[Hospital]  # inside the filters; restricted services only unless SNS_INCLUDE_OPEN
+    services: list[ServiceDay]  # today, inside the filters: what the subject counts
+    tomorrow_services: list[ServiceDay]  # the same for tomorrow
+    others_complete: bool = False  # SNS_INCLUDE_OPEN: "others" lists every service
     filtered: bool = False
     missing_today: bool = False
-    by_distance: bool = False  # lists are nearest-first rather than grouped by region
+    by_distance: bool = False  # hospitals are nearest-first rather than by region
 
-    def by_status(self, *statuses: str) -> list[ServiceDay]:
-        return [s for s in self.services if s.status in statuses]
+    @staticmethod
+    def _count(services: list[ServiceDay]) -> dict[str, int]:
+        counts = Counter(s.status for s in services)
+        return {status: counts.get(status, 0) for status in STATUS_ORDER}
 
     @property
     def counts(self) -> dict[str, int]:
-        return {status: len(self.by_status(status)) for status in STATUS_ORDER}
+        return self._count(self.services)
 
     @property
-    def notes(self) -> list[ServiceDay]:
-        """Services with a remark today ('Bloco de partos sem vagas'), filters applied."""
-        seen = {s.code for s in self.services}
-        extra = [s for s in self.watched if s.code not in seen]
-        return [s for s in self.services + extra if s.notes]
+    def tomorrow_counts(self) -> dict[str, int]:
+        return self._count(self.tomorrow_services)
 
 
 class Filters:
@@ -304,44 +338,73 @@ class Filters:
         return True
 
     def watched(self, service: ServiceDay) -> bool:
+        if not self.watch:
+            return False
         haystack = f"{normalize(service.hospital)} | {normalize(service.uls)}"
         return any(term in haystack for term in self.watch)
 
 
-def _upcoming(
-    cfg: Config, days: dict[date, dict[str, ServiceDay]], today: date, listed: Callable[[ServiceDay], bool]
-) -> list[UpcomingDay]:
-    """Each coming day in full: every service `listed` picks out, nearest first.
+_KIND_FILLER = {"urgencia", "e", "de", "da", "do"}
 
-    Every day is included, even one with nothing to list, so a quiet day
-    reads as quiet rather than as missing.
+
+def _kind_words(kind: str) -> frozenset[str]:
+    return frozenset(w for w in normalize(kind).replace("-", " ").split() if w not in _KIND_FILLER)
+
+
+def pair_split_services(rows: list[Row]) -> list[Row]:
+    """Line up a combined service on one day with its split halves on the other.
+
+    Hospitals switch between one "Obstétrica e Ginecológica" urgency and two
+    separate ones from day to day, each under its own code, and sometimes
+    hand over mid-day so both exist on the same day. Left alone that gives
+    half-empty rows; the combined service covers both halves, so it fills
+    each half's empty day, the closest wider kind first.
+
+    A combined row is dropped only when it filled two or more halves and has
+    nothing of its own left to say (it exists on just the one day it lent).
+    One that also runs on the other day, or filled a single half, is kept,
+    so no hours go missing.
     """
-    if cfg.days_ahead <= 0:
-        return []
-    future = sorted(day for day in days if day > today)[: cfg.days_ahead]
-    return [
-        UpcomingDay(day, sorted((s for s in days[day].values() if listed(s)), key=sort_key))
-        for day in future
-    ]
+    used: Counter[int] = Counter()
+    for side, other in (("today", "tomorrow"), ("tomorrow", "today")):
+        lenders = [r for r in rows if getattr(r, side) is not None]
+        for row in rows:
+            if getattr(row, side) is not None or getattr(row, other) is None:
+                continue
+            words = _kind_words(row.kind)
+            wider = [c for c in lenders if c is not row and _kind_words(c.kind) > words]
+            if wider:
+                lender = min(wider, key=lambda c: len(_kind_words(c.kind)))
+                setattr(row, side, getattr(lender, side))
+                used[id(lender)] += 1
+    return [r for r in rows if not (used[id(r)] >= 2 and (r.today is None or r.tomorrow is None))]
 
 
-def _changes(services: list[ServiceDay], previous: dict[str, dict]) -> list[Change]:
-    """Status changes since the last briefing that was sent."""
-    if not previous:
-        return []
-    out = []
-    for service in services:
-        before = previous.get(service.code)
-        if not before:
+def group_hospitals(
+    today: dict[str, ServiceDay],
+    tomorrow: dict[str, ServiceDay],
+    pick_service: Callable[[ServiceDay], bool],
+    pick_row: Callable[[Row], bool],
+) -> list[Hospital]:
+    """Services on either day, grouped by hospital; hospitals nearest first."""
+    hospitals: dict[str, Hospital] = {}
+    for code in set(today) | set(tomorrow):
+        t, m = today.get(code), tomorrow.get(code)
+        service = t or m
+        if not pick_service(service):
             continue
-        now = summary_of(service)
-        if before.get("summary") != now:
-            out.append(Change(service, before.get("summary") or "?", now))
-    return out
+        hospital = hospitals.setdefault(
+            service.hospital, Hospital(service.hospital, service.uls, service.region, service)
+        )
+        hospital.rows.append(Row(service.short_kind, t, m))
 
-
-def summary_of(service: ServiceDay) -> str:
-    return service.describe_restrictions() if service.status != STATUS_OPEN else "Sem restrições"
+    out = []
+    for hospital in hospitals.values():
+        rows = [r for r in pair_split_services(hospital.rows) if pick_row(r)]
+        if rows:
+            hospital.rows = sorted(rows, key=lambda r: normalize(r.kind))
+            out.append(hospital)
+    return sorted(out, key=lambda h: sort_key(h.sample))
 
 
 def _place(days: dict[date, dict[str, ServiceDay]], locate: Locate) -> None:
@@ -360,58 +423,33 @@ def build(
     snapshot: Snapshot,
     today: date,
     now: datetime,
-    previous: dict[str, dict],
     locate: Locate | None = None,
 ) -> Briefing:
     days = build_days(snapshot.slots)
     if locate:
         _place(days, locate)
     filters = Filters(cfg)
-    todays = days.get(today, {})
 
-    services = sorted((s for s in todays.values() if filters.keep(s)), key=sort_key)
-    watched = sorted((s for s in todays.values() if filters.watch and filters.watched(s)), key=sort_key)
+    tomorrow = today + timedelta(days=1)
+    todays, tomorrows = days.get(today, {}), days.get(tomorrow, {})
 
-    def listed_upcoming(service: ServiceDay) -> bool:
-        # The same rule as today's sections: a watched hospital shows any
-        # restriction, INEM-only hours included; elsewhere, inside the
-        # filters, only closures and reduced hours.
-        if filters.watch and filters.watched(service):
-            return service.status != STATUS_OPEN
-        return filters.keep(service) and service.status in (STATUS_CLOSED, STATUS_PARTIAL)
+    def others_service(service: ServiceDay) -> bool:
+        return not filters.watched(service) and filters.keep(service)
+
+    def others_row(row: Row) -> bool:
+        return cfg.include_open or row.restricted
 
     return Briefing(
         day=today,
+        tomorrow=tomorrow,
         generated_at=now,
         updated_at=snapshot.updated_at,
-        services=services,
-        watched=watched,
-        upcoming=_upcoming(cfg, days, today, listed_upcoming),
-        changes=_changes(_union(services, watched), previous),
+        watched=group_hospitals(todays, tomorrows, filters.watched, lambda row: True),
+        others=group_hospitals(todays, tomorrows, others_service, others_row),
+        services=sorted((s for s in todays.values() if filters.keep(s)), key=sort_key),
+        tomorrow_services=sorted((s for s in tomorrows.values() if filters.keep(s)), key=sort_key),
+        others_complete=cfg.include_open,
         filtered=filters.active,
         missing_today=not todays,
         by_distance=locate is not None,
     )
-
-
-def _union(first: list[ServiceDay], second: list[ServiceDay]) -> list[ServiceDay]:
-    seen: set[str] = set()
-    out = []
-    for service in first + second:
-        if service.code not in seen:
-            seen.add(service.code)
-            out.append(service)
-    return sorted(out, key=sort_key)
-
-
-def remember(briefing: Briefing) -> dict[str, dict]:
-    """What to persist so the next briefing can say what changed."""
-    return {
-        service.code: {
-            "hospital": service.hospital,
-            "kind": service.kind,
-            "status": service.status,
-            "summary": summary_of(service),
-        }
-        for service in _union(briefing.services, briefing.watched)
-    }

@@ -5,10 +5,10 @@ services:
     container_name: "snsurgencias"
     restart: "unless-stopped"
     volumes:
-      # Remembers which briefing was last sent (so a restart does not send a
-      # second one) and what it said (for "Mudanças desde o último resumo").
-      # The last rendered briefing is also kept here as last_briefing.html,
-      # and the hospital coordinate list as institutions.json.
+      # Remembers which briefing was last sent, so a restart neither repeats
+      # nor skips one. The last rendered briefing is also kept here as
+      # last_briefing.html, and the hospital coordinate list as
+      # institutions.json.
       - "snsurgencias-data:/data"
     environment:
 
@@ -22,27 +22,27 @@ services:
 
       # ─── What ───────────────────────────────────────────────────────────────
       # Hospitals you care about, comma-separated, matched accent- and
-      # case-insensitively against hospital and ULS names. Each gets its full
-      # day in its own section, open or not.
+      # case-insensitively against hospital and ULS names. Each shows every
+      # service, today and tomorrow, open or not, in "Os seus hospitais".
       SNS_WATCH: "${SNS_WATCH:-}"
-      # Narrow the national lists. Empty means everything.
+      # Narrow "Outros com restrições". Empty means everything.
       #   SNS_REGIONS: Norte, Centro, Lisboa, Alentejo, Algarve
       #   SNS_TYPES:   Geral, Pediátrica, Obstétrica, Ginecológica, Básica
       SNS_REGIONS: "${SNS_REGIONS:-}"
       SNS_TYPES: "${SNS_TYPES:-}"
 
       # ─── Where you are ──────────────────────────────────────────────────────
-      # Decimal degrees; west is negative in Portugal. Set both and every list
-      # is sorted nearest first, each hospital showing its straight-line
-      # distance. Unset, lists are grouped by region instead.
+      # Decimal degrees; west is negative in Portugal. Set both and hospitals
+      # are sorted nearest first, each showing its straight-line distance.
+      # Unset, they are ordered by region instead.
       HOME_CENTER_LAT: "${HOME_CENTER_LAT:-}"
       HOME_CENTER_LON: "${HOME_CENTER_LON:-}"
-      # Keep only services within this many km of home in the national lists
-      # and counters. 0 means no limit. Watched hospitals are always shown.
+      # Keep only services within this many km of home in "Outros com
+      # restrições" and the subject's counts. 0 means no limit. Watched
+      # hospitals are always shown.
       SNS_MAX_DISTANCE_KM: "${SNS_MAX_DISTANCE_KM:-0}"
-      # Days ahead to scan for changes, 0-6.
-      SNS_DAYS_AHEAD: "${SNS_DAYS_AHEAD:-6}"
-      # Also list every service open 24h without restrictions (long).
+      # true lists every service of the other hospitals too, not only the
+      # closed or reduced-hours ones (long without a radius).
       SNS_INCLUDE_OPEN: "${SNS_INCLUDE_OPEN:-false}"
 
       # ─── Email ──────────────────────────────────────────────────────────────

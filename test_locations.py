@@ -106,7 +106,7 @@ class DistanceBriefing(unittest.TestCase):
         )
         locator = locations.Locator(INSTITUTIONS)
         locate = (lambda h: locator.locate(h, cfg.home)) if cfg.home else None
-        return briefing.build(cfg, snapshot, date(2026, 11, 17), None, {}, locate)
+        return briefing.build(cfg, snapshot, date(2026, 11, 17), None, locate)
 
     def test_nearest_first_unlocated_last(self):
         b = self._build(HOME_CENTER_LAT="39.336", HOME_CENTER_LON="-8.936")

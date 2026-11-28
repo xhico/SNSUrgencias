@@ -90,7 +90,7 @@ def _sleep_until(cfg: Config, target: datetime) -> bool:
     return False
 
 
-def _compose(cfg: Config, previous: dict[str, dict]) -> tuple[briefing.Briefing, render.Message]:
+def _compose(cfg: Config) -> render.Message:
     snapshot = sns.fetch(cfg)
     locate = None
     if cfg.home:
@@ -98,13 +98,12 @@ def _compose(cfg: Config, previous: dict[str, dict]) -> tuple[briefing.Briefing,
         home = cfg.home
         locate = lambda hospital: locator.locate(hospital, home)  # noqa: E731
     now = _now(cfg)
-    result = briefing.build(cfg, snapshot, now.date(), now, previous, locate)
-    message = render.build_message(result, cfg)
+    message = render.build_message(briefing.build(cfg, snapshot, now.date(), now, locate), cfg)
     try:
         state_module.write_preview(cfg.state_dir, message.html_body, message.text_body)
     except OSError as exc:
         logger.warning("Could not write the preview files: %s", exc)
-    return result, message
+    return message
 
 
 def run_briefing(cfg: Config, mailer: Mailer, slot: datetime) -> None:
@@ -118,10 +117,9 @@ def run_briefing(cfg: Config, mailer: Mailer, slot: datetime) -> None:
         failure = ""
         fetched = False
         try:
-            result, message = _compose(cfg, st.services)
+            message = _compose(cfg)
             fetched = True
             mailer.send(message)
-            st.services = briefing.remember(result)
             st.last_sent_at = int(time.time())
             break
         except sns.SnsError as exc:
@@ -154,9 +152,8 @@ def run_briefing(cfg: Config, mailer: Mailer, slot: datetime) -> None:
 
 def preview(cfg: Config) -> int:
     """Fetch and render without sending or touching state; print the text body."""
-    st = state_module.load(cfg.state_file)
     try:
-        _, message = _compose(cfg, st.services)
+        message = _compose(cfg)
     except sns.SnsError as exc:
         logger.error("Fetch failed: %s", exc)
         return 1

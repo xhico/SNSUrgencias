@@ -8,35 +8,38 @@ Runs as a Docker service, published to GitHub Container Registry.
 
 ## What the briefing says
 
-One email at each `SNS_BRIEFING_TIMES` (08:00 by default):
+One email at each `SNS_BRIEFING_TIMES` (08:00 by default), covering **today and tomorrow only, grouped by hospital**. Each hospital is one block, and each of its services is one row with a *Hoje* and an *Amanhã* column. When both days read the same, the row says it once, marked *hoje e amanhã*:
+
+```
+Hospital Distrital das Caldas da Rainha (18 km)
+  Geral — hoje e amanhã: Aberta · 24h
+  Ginecológica — hoje: Contacto prévio (SNS 24) · 24h · amanhã: Aberta só 00:00–07:00
+  Obstétrica — hoje: Contacto prévio (SNS 24) · 24h · amanhã: Aberta só 00:00–08:00
+Hospital Santo André - Leiria (47 km)
+  Obstétrica — hoje e amanhã: Só via CODU/INEM · 24h
+    ! hoje: Bloco de partos temporariamente sem vagas 00:00–03:00, 03:15–11:15
+```
 
 | Section | Contents |
 | --- | --- |
-| **Counters** | Services open 24h, on reduced hours, or closed today |
-| **Os seus hospitais** | Every service at the hospitals in `SNS_WATCH`, with its full day, whether open or not |
-| **Mudanças desde o último resumo** | Services whose restrictions changed since the previous email |
-| **Fechadas ou com horário reduzido** | Closed all day, or open only part of it: *Aberta só 09:00–22:00* |
-| **Avisos** | Remarks such as *Bloco de partos temporariamente sem vagas*, with their hours |
-| **Próximos dias** | Each of the coming days in full: everything closed or on reduced hours that day, with counts in the day's heading |
+| **Os seus hospitais** | The hospitals in `SNS_WATCH`: every service, open or not |
+| **Outros com restrições** | Other hospitals inside your filters, with only their services that are closed or on reduced hours today or tomorrow |
 
-The subject is front-loaded for phone notifications:
+Remarks such as *Bloco de partos temporariamente sem vagas* sit under the service they belong to, with their hours.
+
+The overview is in the subject, so it is visible in the inbox and in phone notifications:
 
 ```
-🔴 Urgências SNS 17/11 · 1 fechada · 5 c/ horário reduzido
+🔴 Urgências SNS 28/11 · hoje: 1 fechada, 1 c/ horário reduzido · amanhã: 4 c/ horário reduzido
 ```
 
-🔴 means something is closed all day, 🟠 means reduced hours only, and 🟢 means neither. If any of your watched hospitals is restricted, that comes first.
+🔴 means something is closed all day today, 🟠 means reduced hours only, and 🟢 means neither. The counts cover the services inside your filters.
 
 ### Nearest first
 
-Set `HOME_CENTER_LAT` and `HOME_CENTER_LON` and every list is sorted by distance from home instead of grouped by region. Each hospital then shows how far away it is, linked to its pin on Google Maps:
+Set `HOME_CENTER_LAT` and `HOME_CENTER_LON` and hospitals are sorted by distance from home instead of by region. Each then shows how far away it is, linked to its pin on Google Maps.
 
-```
-Hospital Distrital das Caldas da Rainha (18 km) — Obstétrica e Ginecológica: Aberta só 09:00–24:00
-Hospital Distrital de Santarém (22 km) — Obstétrica e Ginecológica: Fechada todo o dia
-```
-
-Add `SNS_MAX_DISTANCE_KM` to keep only what is within reach. The national lists and the counters then cover only services inside that radius, while the hospitals in `SNS_WATCH` are always shown however far away they are. Distances are straight-line, not by road, and the email says so.
+Add `SNS_MAX_DISTANCE_KM` to keep only what is within reach. *Outros com restrições* and the subject's counts then cover only services inside that radius, while the hospitals in `SNS_WATCH` are always shown however far away they are. Distances are straight-line, not by road, and the email says so.
 
 The rota has no coordinates, so they come from the institution list the [SNS waiting-times portal](https://tempos.min-saude.pt) publishes. The two lists spell names differently (*SUB - Hospital de Pombal* vs *Hospital de Pombal*, *SUB de Moura* vs *Serviço de Urgência Básica de Moura*), so names are compared in a canonical form. A few basic urgencies the portal does not list are built into `locations.py`, geocoded once from OpenStreetMap. Every hospital in the rota currently resolves. A hospital that does not is logged, shown without a distance at the end of each list, and left out when a radius is set. The list is fetched with each briefing and cached on the volume, so an outage at the portal changes nothing.
 
@@ -54,9 +57,9 @@ The unit is a **service**, meaning one emergency type at one hospital (for examp
 
 The slots are laid end to end across 00:00–24:00. **Any hour that no slot covers counts as closed.** That is how the rota expresses part-time services: a paediatric ER listed only as `09:00 - 22:00` is closed overnight, even though no slot says *Fechada*. The dashboard leaves those hours out, but the briefing says so.
 
-A service counts once, under its worst status: closed all day, then reduced hours. Services that are only INEM-referral for part of an otherwise open day are not listed or counted on their own. Their INEM hours still appear in three places: in your watched hospitals' full day, in **Próximos dias** for watched hospitals, and inside a closed-list line when the same service is also closed for part of the day.
+A service counts once a day, under its worst status: closed all day, then reduced hours. A closed or reduced-hours day reads as what is left (*Aberta só 09:00–24:00*); any other day reads as its timeline (*Contacto prévio (SNS 24) · 24h*). Services that only take INEM referrals are not restricted in this sense. They show, with those hours, at your watched hospitals, and in *Outros com restrições* only when the same service is also closed or on reduced hours on one of the two days.
 
-**Próximos dias** applies the same rules to each coming day as today's sections do. A closure that runs Wednesday to Friday therefore appears under all three days, and a day with nothing to report says *Sem restrições* instead of being left out. `SNS_DAYS_AHEAD` sets how many days are shown.
+Hospitals switch from day to day between one combined *Obstétrica e Ginecológica* urgency and two separate ones, each under its own code. Left alone, that would give half-empty rows. Instead, the combined service is paired with each half on the other day, so each row compares like with like. A service with no schedule on one of the days shows *Sem escala* there.
 
 ## Where the data comes from
 
@@ -90,10 +93,9 @@ All configuration is through environment variables. `docker-compose.yaml` declar
 | `SNS_WATCH` | | Hospitals to follow, matched as accent- and case-insensitive substrings of the hospital or ULS name |
 | `SNS_REGIONS` | all | `Norte`, `Centro`, `Lisboa`, `Alentejo`, `Algarve` |
 | `SNS_TYPES` | all | `Geral`, `Pediátrica`, `Obstétrica`, `Ginecológica`, `Básica` |
-| `HOME_CENTER_LAT`, `HOME_CENTER_LON` | | Decimal degrees (longitude is negative in Portugal). Sorts lists nearest first and shows distances |
+| `HOME_CENTER_LAT`, `HOME_CENTER_LON` | | Decimal degrees (longitude is negative in Portugal). Sorts hospitals nearest first and shows distances |
 | `SNS_MAX_DISTANCE_KM` | `0` | Keep only services within this radius of home; `0` means no limit |
-| `SNS_DAYS_AHEAD` | `6` | Days ahead to scan for changes, `0` to disable |
-| `SNS_INCLUDE_OPEN` | `false` | Also list every service open 24h (about 150 lines nationally) |
+| `SNS_INCLUDE_OPEN` | `false` | List every service of the other hospitals, not only the restricted ones; the section becomes *Outros hospitais* |
 | `EMAIL_TO` | | Required. Comma-separated, sent as Bcc |
 | `EMAIL_FROM` | `SMTP_USERNAME` | |
 | `SMTP_HOST` | | Required unless `SNS_DRY_RUN=true` |
@@ -104,7 +106,7 @@ All configuration is through environment variables. `docker-compose.yaml` declar
 | `SNS_DRY_RUN` | `false` | Render and log without sending |
 | `LOG_LEVEL` | `INFO` | |
 
-`SNS_WATCH` matches substrings of both hospital and ULS names, so be specific. `Leiria` brings in the whole of *ULS Região de Leiria*, including Alcobaça and Pombal. `Santa Maria` also matches *Santa Maria Maior* (Barcelos) and *Santa Maria da Feira*, while `Hospital Santa Maria` matches only the Lisbon hospital. `SNS_REGIONS`, `SNS_TYPES` and `SNS_MAX_DISTANCE_KM` narrow the national lists only; watched hospitals are always shown.
+`SNS_WATCH` matches substrings of both hospital and ULS names, so be specific. `Leiria` brings in the whole of *ULS Região de Leiria*, including Alcobaça and Pombal. `Santa Maria` also matches *Santa Maria Maior* (Barcelos) and *Santa Maria da Feira*, while `Hospital Santa Maria` matches only the Lisbon hospital. `SNS_REGIONS`, `SNS_TYPES` and `SNS_MAX_DISTANCE_KM` narrow *Outros com restrições* and the subject's counts only; watched hospitals are always shown.
 
 A typical local setup:
 
@@ -121,7 +123,7 @@ SNS_MAX_DISTANCE_KM=60
 
 Deploy `docker-compose.yaml` as a stack, with the environment filled in from `env.example`.
 
-The volume holds the last briefing slot sent and what it said, which feed the restart logic and the *Mudanças* section. It also keeps the last rendered email as `last_briefing.html` and `.txt`, so you can look at one without waiting for the mail, and the cached hospital coordinates as `institutions.json`.
+The volume holds the last briefing slot sent, which the restart logic relies on. It also keeps the last rendered email as `last_briefing.html` and `.txt`, so you can look at one without waiting for the mail, and the cached hospital coordinates as `institutions.json`.
 
 To send one now, outside the schedule:
 
@@ -147,7 +149,7 @@ python3 -m unittest -v            # offline tests
 | --- | --- |
 | `SNSUrgencias.py` | Entry point: scheduler, retries, `--once` / `--preview` |
 | `sns.py` | Power BI discovery, query and DSR decoding |
-| `briefing.py` | Slots to services: gaps, statuses, changes, upcoming days, distance filter |
+| `briefing.py` | Slots to services, then hospitals: gaps, statuses, today/tomorrow rows, split-service pairing, filters |
 | `locations.py` | Hospital coordinates: portal list, name matching, built-in fallbacks |
 | `render.py` | Subject, HTML and text bodies, and the failure notice |
 | `mailer.py` | SMTP delivery |
