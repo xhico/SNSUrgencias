@@ -6,7 +6,8 @@ services:
     restart: "unless-stopped"
     volumes:
       # Remembers which briefing was last sent, so a restart neither repeats
-      # nor skips one. The last rendered briefing is also kept here as
+      # nor skips one, and what the last email said, which the hourly check
+      # compares against. The last email sent is also kept here as
       # last_briefing.html, and the hospital coordinate list as
       # institutions.json.
       - "snsurgencias-data:/data"
@@ -15,6 +16,10 @@ services:
       # ─── When ───────────────────────────────────────────────────────────────
       # Comma-separated HH:MM, local time. "08:00,20:00" sends two a day.
       SNS_BRIEFING_TIMES: "${SNS_BRIEFING_TIMES:-08:00}"
+      # Between briefings, check this often (minutes, on the clock) whether
+      # anything changed since the last email; if so, resend it at once,
+      # marked as an update. 0 turns checks off. Minimum 10.
+      SNS_CHECK_MINUTES: "${SNS_CHECK_MINUTES:-60}"
       SNS_TIMEZONE: "${SNS_TIMEZONE:-Europe/Lisbon}"
       # true sends one immediately on every start. Left false, a start after
       # today's briefing time sends only if today's briefing was not sent yet.

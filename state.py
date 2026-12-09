@@ -1,11 +1,16 @@
-"""Which briefing was last sent, persisted on the mounted volume.
+"""Which briefing was last sent, and what it said, persisted on the volume.
 
-It keeps a restart from resending a briefing, or from missing one. Losing
-it costs at most one duplicated briefing.
+The slot keeps a restart from resending a briefing, or from missing one.
+The fingerprint is what the hourly check compares fresh data against, so
+an update goes out only when something differs from the last email sent.
+Losing the file costs at most one duplicated briefing; the first check
+afterwards records a new baseline without sending anything.
 
-Files from earlier versions also carry a "services" key, used by a since
-removed "changes since last briefing" section. It is ignored on load and
-dropped on the next save, so the schema version stays the same.
+Files from earlier versions may carry a "services" key, used by a since
+removed "changes since last briefing" section, and no "fingerprint". The
+first is ignored and dropped on the next save; the second means no
+baseline yet, which the next check records. Either way the schema version
+stays the same.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ import logging
 import os
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 logger = logging.getLogger(f"snsurgencias.{__name__}")
@@ -28,6 +33,8 @@ class State:
     # The scheduled slot (aware ISO datetime) the last briefing answered for.
     last_slot: str = ""
     last_sent_at: int = 0
+    # What the last email sent (briefing or update) said: briefing.Fingerprint.
+    fingerprint: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def slot_done(self, slot: datetime) -> bool:
         if not self.last_slot:
@@ -54,7 +61,19 @@ def load(path: str) -> State:
     return State(
         last_slot=str(raw.get("last_slot") or ""),
         last_sent_at=int(raw.get("last_sent_at") or 0),
+        fingerprint=_fingerprint(raw.get("fingerprint")),
     )
+
+
+def _fingerprint(raw) -> dict[str, dict[str, str]]:
+    """The stored fingerprint, or empty if absent (older files) or malformed."""
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(day): {str(k): str(v) for k, v in entries.items()}
+        for day, entries in raw.items()
+        if isinstance(entries, dict)
+    }
 
 
 def save(path: str, state: State) -> None:
@@ -64,6 +83,7 @@ def save(path: str, state: State) -> None:
         "updated_at": int(time.time()),
         "last_slot": state.last_slot,
         "last_sent_at": state.last_sent_at,
+        "fingerprint": state.fingerprint,
     }
     _atomic_write(path, json.dumps(payload, ensure_ascii=False, indent=2))
 

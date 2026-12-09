@@ -18,6 +18,11 @@ DEFAULT_PAGE_URL = "https://www.sns.gov.pt/servicos-de-urgencia-sns/"
 DEFAULT_PBI_API = "https://wabi-north-europe-api.analysis.windows.net"
 DEFAULT_PBI_KEY = "ef7ddfd9-bcad-4942-9dbe-f6863c3ff573"
 
+# Each check is three small requests to the SNS dataset. The dataset itself
+# refreshes about every 40 minutes, so checking much more often than that
+# finds nothing new and only adds load to a public service.
+MIN_CHECK_MINUTES = 10
+
 _TRUTHY = {"1", "true", "yes", "on"}
 _TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
@@ -90,6 +95,7 @@ class SmtpConfig:
 @dataclass(frozen=True)
 class Config:
     briefing_times: list[time]
+    check_minutes: int  # between briefings: check for changes this often; 0 disables
     timezone: ZoneInfo
     run_on_start: bool
     watch: list[str]
@@ -161,6 +167,12 @@ def load(require_smtp: bool = True) -> Config:
     if max_distance and not home:
         raise ConfigError("SNS_MAX_DISTANCE_KM needs HOME_CENTER_LAT and HOME_CENTER_LON")
 
+    check_minutes = _int("SNS_CHECK_MINUTES", 60)
+    if check_minutes and not MIN_CHECK_MINUTES <= check_minutes <= 1440:
+        raise ConfigError(
+            f"SNS_CHECK_MINUTES must be 0 (off) or between {MIN_CHECK_MINUTES} and 1440, got {check_minutes}"
+        )
+
     dry_run = _bool("SNS_DRY_RUN", False)
     recipients = _csv("EMAIL_TO")
     smtp_host = _raw("SMTP_HOST", "") or ""
@@ -187,6 +199,7 @@ def load(require_smtp: bool = True) -> Config:
 
     return Config(
         briefing_times=_times("SNS_BRIEFING_TIMES", "08:00"),
+        check_minutes=check_minutes,
         timezone=tz,
         run_on_start=_bool("SNS_RUN_ON_START", False),
         watch=_csv("SNS_WATCH"),
@@ -211,6 +224,8 @@ def describe(config: Config) -> list[str]:
     times = ", ".join(t.strftime("%H:%M") for t in config.briefing_times)
     return [
         f"Resumo às       : {times} ({config.timezone.key})",
+        f"Verificação     : "
+        + (f"a cada {config.check_minutes} min, reenvia se mudar" if config.check_minutes else "desativada"),
         f"Arranque        : {'envia já' if config.run_on_start else 'só recupera um resumo de hoje em falta'}",
         f"Seguir          : {', '.join(config.watch) or '—'}",
         f"Regiões         : {', '.join(config.regions) or 'todas'}",

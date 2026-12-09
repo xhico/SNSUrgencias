@@ -35,6 +35,23 @@ The overview is in the subject, so it is visible in the inbox and in phone notif
 
 🔴 means something is closed all day today, 🟠 means reduced hours only, and 🟢 means neither. The counts cover the services inside your filters.
 
+### Updates between briefings
+
+Between briefings the service checks every `SNS_CHECK_MINUTES` (every hour, on the hour, by default) whether the email would now say anything different from the **last email sent**. If something changed, the full email goes out straight away, marked as an update in the subject and header:
+
+```
+🔴 Urgências SNS 09/12 · atualização 14:00 · hoje: 2 fechadas · amanhã: 1 c/ horário reduzido
+```
+
+That update becomes the new baseline, so each change is sent once rather than every hour until the next briefing. If nothing changed, nothing is sent, and the next email is the scheduled briefing.
+
+A change is any difference in what a service's cell says, including its remarks, or a service appearing or disappearing, on a date both emails cover. Two things do not count:
+
+- **The data timestamp.** SPMS refreshes the dataset about every 40 minutes whether or not anything moved.
+- **Midnight.** After it, the last email's *amanhã* is today, and only that shared day is compared. The new *amanhã*, which no email has covered yet, waits for the next briefing.
+
+With no baseline yet (a fresh install, or the first check after upgrading from a version without checks), the first check records the rota as it stands without sending anything. A check that cannot fetch the rota, or cannot send, is logged and simply tried again at the next check. Only the scheduled briefing sends a *resumo indisponível* notice. Updates can go out at any hour, overnight included, because the rota can change at any time.
+
 ### Nearest first
 
 Set `HOME_CENTER_LAT` and `HOME_CENTER_LON` and hospitals are sorted by distance from home instead of by region. Each then shows how far away it is, linked to its pin on Google Maps.
@@ -88,6 +105,7 @@ All configuration is through environment variables. `docker-compose.yaml` declar
 | Variable | Default | |
 | --- | --- | --- |
 | `SNS_BRIEFING_TIMES` | `08:00` | Comma-separated `HH:MM`; `08:00,20:00` sends two a day |
+| `SNS_CHECK_MINUTES` | `60` | Between briefings, check this often for changes and resend if any; `0` turns checks off, minimum `10` |
 | `SNS_TIMEZONE` | `Europe/Lisbon` | |
 | `SNS_RUN_ON_START` | `false` | `true` sends one briefing immediately on every start |
 | `SNS_WATCH` | | Hospitals to follow, matched as accent- and case-insensitive substrings of the hospital or ULS name |
@@ -122,12 +140,18 @@ SNS_MAX_DISTANCE_KM=60
 
 Deploy `docker-compose.yaml` as a stack, with the environment filled in from `env.example`.
 
-The volume holds the last briefing slot sent, which the restart logic relies on. It also keeps the last rendered email as `last_briefing.html` and `.txt`, so you can look at one without waiting for the mail, and the cached hospital coordinates as `institutions.json`.
+The volume holds the last briefing slot sent, which the restart logic relies on, and what the last email said, which the hourly check compares against. It also keeps the last email sent as `last_briefing.html` and `.txt`, so you can look at one without waiting for the mail, and the cached hospital coordinates as `institutions.json`.
 
-To send one now, outside the schedule:
+To send a briefing now, outside the schedule:
 
 ```bash
 docker exec snsurgencias python3 SNSUrgencias.py --once
+```
+
+To run one change check now, which sends an update only if something changed since the last email:
+
+```bash
+docker exec snsurgencias python3 SNSUrgencias.py --check
 ```
 
 ### Locally
@@ -136,6 +160,7 @@ docker exec snsurgencias python3 SNSUrgencias.py --once
 cp env.example .env               # set SNS_STATE_DIR=./data
 python3 SNSUrgencias.py --preview # fetch and render only: prints the text, writes data/last_briefing.html
 python3 SNSUrgencias.py --once    # send one briefing and exit
+python3 SNSUrgencias.py --check   # one change check: send an update only if something changed
 python3 SNSUrgencias.py           # run the scheduler
 python3 -m unittest -v            # offline tests
 ```
@@ -146,13 +171,13 @@ python3 -m unittest -v            # offline tests
 
 | File | |
 | --- | --- |
-| `SNSUrgencias.py` | Entry point: scheduler, retries, `--once` / `--preview` |
+| `SNSUrgencias.py` | Entry point: scheduler, change checks, retries, `--once` / `--check` / `--preview` |
 | `sns.py` | Power BI discovery, query and DSR decoding |
-| `briefing.py` | Slots to services, then hospitals: gaps, statuses, today/tomorrow rows, split-service pairing, filters |
+| `briefing.py` | Slots to services, then hospitals: gaps, statuses, today/tomorrow rows, split-service pairing, filters, change fingerprint |
 | `locations.py` | Hospital coordinates: portal list, name matching, built-in fallbacks |
 | `render.py` | Subject, HTML and text bodies, and the failure notice |
 | `mailer.py` | SMTP delivery |
-| `state.py` | Persisted state, preview files, heartbeat |
+| `state.py` | Persisted state (last slot, last email's fingerprint), preview files, heartbeat |
 | `config.py` | Environment parsing and validation |
 
 ## Disclaimer

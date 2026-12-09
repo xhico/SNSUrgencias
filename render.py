@@ -106,12 +106,17 @@ def _count_phrase(counts: dict[str, int]) -> str:
     return ", ".join(parts) or "sem restrições"
 
 
-def build_subject(b: Briefing) -> str:
-    """'🔴 Urgências SNS 28/11 · hoje: 1 fechada · amanhã: 4 c/ horário reduzido'."""
+def build_subject(b: Briefing, update: bool = False) -> str:
+    """'🔴 Urgências SNS 28/11 · hoje: 1 fechada · amanhã: 4 c/ horário reduzido'.
+
+    An update between briefings says so right after the date, with its time,
+    so it is told apart from the scheduled email in the inbox.
+    """
     today = b.counts
     icon = "🔴" if today[STATUS_CLOSED] else "🟠" if today[STATUS_PARTIAL] else "🟢"
+    marker = f" · atualização {b.generated_at:%H:%M}" if update else ""
     return (
-        f"{icon} Urgências SNS {b.day:%d/%m} · hoje: {_count_phrase(today)}"
+        f"{icon} Urgências SNS {b.day:%d/%m}{marker} · hoje: {_count_phrase(today)}"
         f" · amanhã: {_count_phrase(b.tomorrow_counts)}"
     )
 
@@ -224,9 +229,10 @@ def _filter_parts(cfg: Config) -> list[str]:
     return parts
 
 
-def _subtitle(b: Briefing) -> str:
+def _subtitle(b: Briefing, update: bool = False) -> str:
     stamp = f"dados de {b.updated_at:%d/%m %H:%M}" if b.updated_at else "hora dos dados desconhecida"
-    return f"Hoje e amanhã · {stamp}"
+    lead = f"Atualização das {b.generated_at:%H:%M} · " if update else ""
+    return f"{lead}Hoje e amanhã · {stamp}"
 
 
 def _shell(title: str, subtitle: str, inner: str, footer: str, accent: str = BRAND) -> str:
@@ -263,7 +269,7 @@ def _footer(cfg: Config) -> str:
     )
 
 
-def build_html(b: Briefing, cfg: Config) -> str:
+def build_html(b: Briefing, cfg: Config, update: bool = False) -> str:
     inner = []
     if filters := _filter_parts(cfg):
         inner.append(
@@ -284,7 +290,7 @@ def build_html(b: Briefing, cfg: Config) -> str:
     hint = "" if b.watched else GAP_HINT  # said once, under the first section
     inner.append(_section(title, "".join(_hospital_html(b, h) for h in b.others) or _empty(empty), hint))
 
-    return _shell(long_date(b.day), _subtitle(b), "".join(inner), _footer(cfg))
+    return _shell(long_date(b.day), _subtitle(b, update), "".join(inner), _footer(cfg))
 
 
 # ─── Plain text ──────────────────────────────────────────────────────────────
@@ -302,8 +308,8 @@ def _hospital_text(hospital: Hospital) -> list[str]:
     return lines
 
 
-def build_text(b: Briefing, cfg: Config) -> str:
-    lines = [f"URGÊNCIAS SNS — {long_date(b.day)}", _subtitle(b)]
+def build_text(b: Briefing, cfg: Config, update: bool = False) -> str:
+    lines = [f"URGÊNCIAS SNS — {long_date(b.day)}", _subtitle(b, update)]
     if filters := _filter_parts(cfg):
         lines.append("Filtro: " + " · ".join(filters))
     if b.missing_today:
@@ -330,8 +336,13 @@ def build_text(b: Briefing, cfg: Config) -> str:
     return "\n".join(lines)
 
 
-def build_message(b: Briefing, cfg: Config) -> Message:
-    return Message(subject=build_subject(b), html_body=build_html(b, cfg), text_body=build_text(b, cfg))
+def build_message(b: Briefing, cfg: Config, update: bool = False) -> Message:
+    """The full email. update=True marks one sent between briefings because something changed."""
+    return Message(
+        subject=build_subject(b, update),
+        html_body=build_html(b, cfg, update),
+        text_body=build_text(b, cfg, update),
+    )
 
 
 # ─── Failure ─────────────────────────────────────────────────────────────────

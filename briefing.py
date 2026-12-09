@@ -51,6 +51,9 @@ REGION_ORDER = ["Norte", "Centro", "Lisboa e Vale do Tejo", "Alentejo", "Algarve
 # hospital name -> ((lat, lon), km from home), or None when it cannot be located.
 Locate = Callable[[str], "tuple[tuple[float, float], float] | None"]
 
+# ISO date -> {"Hospital — Tipo": what the email says about it that day}.
+Fingerprint = dict[str, dict[str, str]]
+
 
 def normalize(text: str) -> str:
     """Case- and accent-insensitive form, so 'pediatrica' matches 'Pediátrica'."""
@@ -292,6 +295,7 @@ class Briefing:
     others: list[Hospital]  # every other hospital inside the filters
     services: list[ServiceDay]  # today, inside the filters: what the subject counts
     tomorrow_services: list[ServiceDay]  # the same for tomorrow
+    fingerprint: Fingerprint = field(default_factory=dict)  # what the email says, for change checks
     filtered: bool = False
     missing_today: bool = False
     by_distance: bool = False  # hospitals are nearest-first rather than by region
@@ -408,6 +412,48 @@ def _place(days: dict[date, dict[str, ServiceDay]], locate: Locate) -> None:
                 service.location, service.distance_km = found[service.hospital]
 
 
+def fingerprint_of(services_by_day: dict[date, list[ServiceDay]]) -> Fingerprint:
+    """What an email says about each service on each date, as plain text.
+
+    {"2026-12-09": {"Hospital Santa Maria — Obstétrica": "Contacto prévio (SNS 24) · 24h"}, …}
+
+    It is built from the services themselves, not from the email's rows, so
+    it does not depend on which other day a row was paired with, and it
+    leaves out the data timestamp, which moves every refresh whether or not
+    anything else did.
+    """
+    out: Fingerprint = {}
+    for day, services in services_by_day.items():
+        entries: dict[str, str] = {}
+        for service in services:
+            key = f"{service.hospital} — {service.short_kind}"
+            if key in entries:  # two codes, one name: keep both apart
+                key = f"{key} [{service.code}]"
+            text = service.describe()
+            if service.notes:
+                text += f" | {service.describe_notes()}"
+            entries[key] = text
+        out[day.isoformat()] = entries
+    return out
+
+
+def changes_since(sent: Fingerprint, current: Fingerprint) -> list[str]:
+    """What differs between two fingerprints, on the dates both cover.
+
+    Only shared dates are compared: after midnight the last email's
+    "tomorrow" is today, and the new tomorrow it never covered is not a
+    change. A service that appears, disappears or reads differently on a
+    shared date is.
+    """
+    changed = []
+    for day in sorted(set(sent) & set(current)):
+        before, after = sent[day], current[day]
+        for key in sorted(set(before) | set(after)):
+            if before.get(key) != after.get(key):
+                changed.append(f"{day} {key}: {before.get(key, '—')} → {after.get(key, '—')}")
+    return changed
+
+
 def build(
     cfg: Config,
     snapshot: Snapshot,
@@ -426,6 +472,9 @@ def build(
     def others_service(service: ServiceDay) -> bool:
         return not filters.watched(service) and filters.keep(service)
 
+    def in_email(service: ServiceDay) -> bool:
+        return filters.watched(service) or filters.keep(service)
+
     # Every email carries the whole of today and tomorrow: every service of
     # every hospital in scope, open or not, never only what is restricted.
     return Briefing(
@@ -437,6 +486,10 @@ def build(
         others=group_hospitals(todays, tomorrows, others_service),
         services=sorted((s for s in todays.values() if filters.keep(s)), key=sort_key),
         tomorrow_services=sorted((s for s in tomorrows.values() if filters.keep(s)), key=sort_key),
+        fingerprint=fingerprint_of({
+            today: [s for s in todays.values() if in_email(s)],
+            tomorrow: [s for s in tomorrows.values() if in_email(s)],
+        }),
         filtered=filters.active,
         missing_today=not todays,
         by_distance=locate is not None,
