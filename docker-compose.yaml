@@ -20,6 +20,10 @@ services:
       # anything changed since the last email; if so, resend it at once,
       # marked as an update. 0 turns checks off. Minimum 10.
       SNS_CHECK_MINUTES: "${SNS_CHECK_MINUTES:-60}"
+      # Only changes at this many hospitals closest to home (of those in the
+      # email) trigger an update; changes elsewhere wait for the briefing.
+      # 0 means any hospital. Needs HOME_CENTER_*; without it, any counts.
+      SNS_CHECK_NEAREST: "${SNS_CHECK_NEAREST:-3}"
       SNS_TIMEZONE: "${SNS_TIMEZONE:-Europe/Lisbon}"
       # true sends one immediately on every start. Left false, a start after
       # today's briefing time sends only if today's briefing was not sent yet.

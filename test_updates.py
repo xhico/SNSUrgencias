@@ -189,5 +189,92 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(stored[self.today.isoformat()], {"Hospital Teste — Pediátrica": "Aberta · 24h"})
 
 
+class NearestFilter(unittest.TestCase):
+    def test_nearest_ranked_and_unlocated_left_out(self):
+        def at(hospital: str, km: float | None) -> briefing.ServiceDay:
+            return briefing.ServiceDay(code=hospital, region="", uls="", hospital=hospital, kind="Urgência Geral",
+                                       day=D, segments=[], distance_km=km)
+
+        services = [at("C", 30.0), at("A", 5.0), at("X", None), at("B", 12.0), at("D", 40.0), at("A", 5.0)]
+        self.assertEqual(briefing.nearest_hospitals(services, 3), ["A", "B", "C"])
+
+    def test_changes_limited_to_given_hospitals(self):
+        before = {"d": {"Perto — Geral": "x", "Longe — Geral": "x"}}
+        after = {"d": {"Perto — Geral": "x", "Longe — Geral": "y"}}
+        self.assertEqual(briefing.changes_since(before, after, {"Perto"}), [])
+        self.assertEqual(len(briefing.changes_since(before, after)), 1)
+
+
+DISTANCES = {"Hospital Perto": 5.0, "Hospital Médio": 10.0, "Hospital Terceiro": 15.0, "Hospital Longe": 40.0}
+
+
+class StubLocator:
+    def locate(self, hospital: str, home):
+        km = DISTANCES.get(hospital)
+        return None if km is None else ((39.0, -9.0), km)
+
+
+class NearestEndToEnd(unittest.TestCase):
+    """Four hospitals in the email; only the three closest may trigger an update."""
+
+    KEYS = ("SNS_STATE_DIR", "HOME_CENTER_LAT", "HOME_CENTER_LON", "SNS_CHECK_NEAREST")
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.saved_env = {k: os.environ.get(k) for k in self.KEYS}
+        os.environ.update(SNS_STATE_DIR=self.dir, HOME_CENTER_LAT="39.3", HOME_CENTER_LON="-8.9")
+        os.environ.pop("SNS_CHECK_NEAREST", None)  # the default: 3
+        self.cfg = config.load(require_smtp=False)
+        self.today = app._now(self.cfg).date()
+        self.closing: dict[str, int] = {}  # hospital -> minute it closes today
+        self.saved_fetch, self.saved_load = app.sns.fetch, app.locations.load
+        app.sns.fetch = lambda cfg: snapshot(self._rota())
+        app.locations.load = lambda cfg: StubLocator()
+        self.mailer = FakeMailer()
+
+    def tearDown(self):
+        app.sns.fetch, app.locations.load = self.saved_fetch, self.saved_load
+        for key, value in self.saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _rota(self) -> list[sns.Slot]:
+        slots = []
+        for i, name in enumerate(DISTANCES):
+            slots.append(svc(f"H{i}", "Geral", self.today, end=self.closing.get(name, 1440), hospital=name))
+            slots.append(svc(f"H{i}", "Geral", self.today + timedelta(1), hospital=name))
+        return slots
+
+    def test_only_the_three_nearest_trigger_an_update(self):
+        app.run_briefing(self.cfg, self.mailer, app._now(self.cfg))
+        self.assertIn("Hospital Longe", self.mailer.sent[0].text_body)  # the briefing lists all four
+
+        self.closing["Hospital Longe"] = 1260  # 4th nearest: logged, nothing sent
+        self.assertFalse(app.run_check(self.cfg, self.mailer))
+        self.assertEqual(len(self.mailer.sent), 1)
+
+        self.closing["Hospital Terceiro"] = 1260  # 3rd nearest: update
+        self.assertTrue(app.run_check(self.cfg, self.mailer))
+        update = self.mailer.sent[-1]
+        self.assertIn("atualização", update.subject)
+        # The update is the full email, so the earlier change rides along.
+        self.assertEqual(update.text_body.count("Aberta só 00:00–21:00"), 2)
+
+    def test_zero_means_any_hospital(self):
+        os.environ["SNS_CHECK_NEAREST"] = "0"
+        cfg = config.load(require_smtp=False)
+        app.run_briefing(cfg, self.mailer, app._now(cfg))
+        self.closing["Hospital Longe"] = 1260
+        self.assertTrue(app.run_check(cfg, self.mailer))
+
+    def test_negative_is_refused(self):
+        os.environ["SNS_CHECK_NEAREST"] = "-1"
+        with self.assertRaises(config.ConfigError):
+            config.load(require_smtp=False)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -45,6 +45,8 @@ Between briefings the service checks every `SNS_CHECK_MINUTES` (every hour, on t
 
 That update becomes the new baseline, so each change is sent once rather than every hour until the next briefing. If nothing changed, nothing is sent, and the next email is the scheduled briefing.
 
+With a home set, only changes at the **`SNS_CHECK_NEAREST` hospitals closest to home** (3 by default) trigger an update. These are counted among the hospitals the email lists, so with `SNS_TYPES=Obstétrica,Ginecológica` they are the three nearest maternities. A change anywhere else is logged (*N change(s) at other hospitals, none at the 3 nearest — nothing sent*) and waits for the next briefing. If an update goes out for a nearby change first, the farther change rides along in it, since every email is the full picture. `SNS_CHECK_NEAREST=0`, or no home, makes any hospital count.
+
 A change is any difference in what a service's cell says, including its remarks, or a service appearing or disappearing, on a date both emails cover. Two things do not count:
 
 - **The data timestamp.** SPMS refreshes the dataset about every 40 minutes whether or not anything moved.
@@ -106,6 +108,7 @@ All configuration is through environment variables. `docker-compose.yaml` declar
 | --- | --- | --- |
 | `SNS_BRIEFING_TIMES` | `08:00` | Comma-separated `HH:MM`; `08:00,20:00` sends two a day |
 | `SNS_CHECK_MINUTES` | `60` | Between briefings, check this often for changes and resend if any; `0` turns checks off, minimum `10` |
+| `SNS_CHECK_NEAREST` | `3` | Only changes at this many hospitals closest to home trigger an update; `0` means any. Needs `HOME_CENTER_*` |
 | `SNS_TIMEZONE` | `Europe/Lisbon` | |
 | `SNS_RUN_ON_START` | `false` | `true` sends one briefing immediately on every start |
 | `SNS_WATCH` | | Hospitals to follow, matched as accent- and case-insensitive substrings of the hospital or ULS name |

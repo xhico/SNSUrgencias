@@ -140,6 +140,10 @@ def _save(cfg: Config, st: state_module.State) -> None:
 def run_check(cfg: Config, mailer: Mailer) -> bool:
     """Send an update if the email would now differ from the last one sent.
 
+    With a home and SNS_CHECK_NEAREST set, only changes at that many
+    hospitals closest to home count; changes elsewhere are logged, wait for
+    the next briefing, and ride along in any update sent before it.
+
     Returns True when an update went out. A failed fetch or send is logged
     and left for the next check: no failure email, since the daily briefing
     already covers that, and an hourly one would be noise.
@@ -163,12 +167,20 @@ def run_check(cfg: Config, mailer: Mailer) -> bool:
         logger.info("Change check: no baseline yet — recorded the current rota, nothing sent")
         return False
 
-    changed = briefing.changes_since(st.fingerprint, result.fingerprint)
+    nearest = result.nearest
+    changed = briefing.changes_since(st.fingerprint, result.fingerprint, nearest or None)
+    scope = f"at the {len(nearest)} nearest ({'; '.join(nearest)})" if nearest else "since the last email"
     if not changed:
-        logger.info("Change check: nothing changed since the last email")
+        elsewhere = briefing.changes_since(st.fingerprint, result.fingerprint) if nearest else []
+        if elsewhere:
+            logger.info(
+                "Change check: %d change(s) at other hospitals, none %s — nothing sent", len(elsewhere), scope
+            )
+        else:
+            logger.info("Change check: nothing changed %s", scope)
         return False
 
-    logger.info("Change check: %d change(s) since the last email — sending an update", len(changed))
+    logger.info("Change check: %d change(s) %s — sending an update", len(changed), scope)
     for line in changed[:20]:
         logger.info("  %s", line)
     if len(changed) > 20:

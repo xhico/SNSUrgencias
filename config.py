@@ -96,6 +96,7 @@ class SmtpConfig:
 class Config:
     briefing_times: list[time]
     check_minutes: int  # between briefings: check for changes this often; 0 disables
+    check_nearest: int  # only changes at this many hospitals closest to home trigger an update; 0 = any
     timezone: ZoneInfo
     run_on_start: bool
     watch: list[str]
@@ -172,6 +173,9 @@ def load(require_smtp: bool = True) -> Config:
         raise ConfigError(
             f"SNS_CHECK_MINUTES must be 0 (off) or between {MIN_CHECK_MINUTES} and 1440, got {check_minutes}"
         )
+    check_nearest = _int("SNS_CHECK_NEAREST", 3)
+    if check_nearest < 0:
+        raise ConfigError("SNS_CHECK_NEAREST cannot be negative (0 means any hospital)")
 
     dry_run = _bool("SNS_DRY_RUN", False)
     recipients = _csv("EMAIL_TO")
@@ -200,6 +204,7 @@ def load(require_smtp: bool = True) -> Config:
     return Config(
         briefing_times=_times("SNS_BRIEFING_TIMES", "08:00"),
         check_minutes=check_minutes,
+        check_nearest=check_nearest,
         timezone=tz,
         run_on_start=_bool("SNS_RUN_ON_START", False),
         watch=_csv("SNS_WATCH"),
@@ -219,13 +224,24 @@ def load(require_smtp: bool = True) -> Config:
     )
 
 
+def _describe_checks(config: Config) -> str:
+    if not config.check_minutes:
+        return "desativada"
+    if config.check_nearest and config.home:
+        which = f"um dos {config.check_nearest} hospitais mais próximos"
+    elif config.check_nearest:
+        which = "qualquer hospital (sem casa definida, não há mais próximos)"
+    else:
+        which = "qualquer hospital"
+    return f"a cada {config.check_minutes} min, reenvia se mudar {which}"
+
+
 def describe(config: Config) -> list[str]:
     """Human-readable config summary for the startup log (no secrets)."""
     times = ", ".join(t.strftime("%H:%M") for t in config.briefing_times)
     return [
         f"Resumo às       : {times} ({config.timezone.key})",
-        f"Verificação     : "
-        + (f"a cada {config.check_minutes} min, reenvia se mudar" if config.check_minutes else "desativada"),
+        f"Verificação     : {_describe_checks(config)}",
         f"Arranque        : {'envia já' if config.run_on_start else 'só recupera um resumo de hoje em falta'}",
         f"Seguir          : {', '.join(config.watch) or '—'}",
         f"Regiões         : {', '.join(config.regions) or 'todas'}",

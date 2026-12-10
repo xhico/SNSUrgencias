@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -53,6 +53,7 @@ Locate = Callable[[str], "tuple[tuple[float, float], float] | None"]
 
 # ISO date -> {"Hospital — Tipo": what the email says about it that day}.
 Fingerprint = dict[str, dict[str, str]]
+KEY_SEP = " — "
 
 
 def normalize(text: str) -> str:
@@ -296,6 +297,9 @@ class Briefing:
     services: list[ServiceDay]  # today, inside the filters: what the subject counts
     tomorrow_services: list[ServiceDay]  # the same for tomorrow
     fingerprint: Fingerprint = field(default_factory=dict)  # what the email says, for change checks
+    # The SNS_CHECK_NEAREST hospitals of the email closest to home, nearest
+    # first: only their changes trigger an update. Empty means every hospital.
+    nearest: list[str] = field(default_factory=list)
     filtered: bool = False
     missing_today: bool = False
     by_distance: bool = False  # hospitals are nearest-first rather than by region
@@ -426,7 +430,7 @@ def fingerprint_of(services_by_day: dict[date, list[ServiceDay]]) -> Fingerprint
     for day, services in services_by_day.items():
         entries: dict[str, str] = {}
         for service in services:
-            key = f"{service.hospital} — {service.short_kind}"
+            key = f"{service.hospital}{KEY_SEP}{service.short_kind}"
             if key in entries:  # two codes, one name: keep both apart
                 key = f"{key} [{service.code}]"
             text = service.describe()
@@ -437,21 +441,41 @@ def fingerprint_of(services_by_day: dict[date, list[ServiceDay]]) -> Fingerprint
     return out
 
 
-def changes_since(sent: Fingerprint, current: Fingerprint) -> list[str]:
+def key_hospital(key: str) -> str:
+    """The hospital a fingerprint key belongs to. Hospital names use '-', never '—'."""
+    return key.split(KEY_SEP, 1)[0]
+
+
+def changes_since(sent: Fingerprint, current: Fingerprint, hospitals: Collection[str] | None = None) -> list[str]:
     """What differs between two fingerprints, on the dates both cover.
 
     Only shared dates are compared: after midnight the last email's
     "tomorrow" is today, and the new tomorrow it never covered is not a
     change. A service that appears, disappears or reads differently on a
-    shared date is.
+    shared date is. With `hospitals`, only those hospitals' services count.
     """
     changed = []
     for day in sorted(set(sent) & set(current)):
         before, after = sent[day], current[day]
         for key in sorted(set(before) | set(after)):
+            if hospitals is not None and key_hospital(key) not in hospitals:
+                continue
             if before.get(key) != after.get(key):
                 changed.append(f"{day} {key}: {before.get(key, '—')} → {after.get(key, '—')}")
     return changed
+
+
+def nearest_hospitals(services: Iterable[ServiceDay], count: int) -> list[str]:
+    """The `count` hospitals closest to home among these services, nearest first.
+
+    Hospitals without a known distance are left out: nearness cannot be
+    guessed, and the locator has already logged them.
+    """
+    distance: dict[str, float] = {}
+    for service in services:
+        if service.distance_km is not None:
+            distance.setdefault(service.hospital, service.distance_km)
+    return sorted(distance, key=lambda name: (distance[name], normalize(name)))[:count]
 
 
 def build(
@@ -475,6 +499,8 @@ def build(
     def in_email(service: ServiceDay) -> bool:
         return filters.watched(service) or filters.keep(service)
 
+    in_scope = [s for s in (*todays.values(), *tomorrows.values()) if in_email(s)]
+
     # Every email carries the whole of today and tomorrow: every service of
     # every hospital in scope, open or not, never only what is restricted.
     return Briefing(
@@ -490,6 +516,7 @@ def build(
             today: [s for s in todays.values() if in_email(s)],
             tomorrow: [s for s in tomorrows.values() if in_email(s)],
         }),
+        nearest=nearest_hospitals(in_scope, cfg.check_nearest) if locate and cfg.check_nearest else [],
         filtered=filters.active,
         missing_today=not todays,
         by_distance=locate is not None,
